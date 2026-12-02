@@ -297,6 +297,8 @@ type SearchParams struct {
 	// whose effective lifecycle status is in this list. Empty means the default:
 	// only active, non-expired documents are recalled.
 	IncludeLifecycleStates []string `json:"include_lifecycle_states,omitempty"`
+	// ProjectID scopes /hybrid-search to this project; empty = universal only.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // Value implements the driver.Valuer interface, used to convert SearchResult to database value

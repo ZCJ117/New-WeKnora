@@ -235,6 +235,12 @@ func (h *Handler) CreateSession(c *gin.Context) {
 		createdSession.UserID = ownerID
 	}
 
+	// Bind the session to a project when requested; empty leaves it universal.
+	if request.ProjectID != "" {
+		pid := request.ProjectID
+		createdSession.ProjectID = &pid
+	}
+
 	// Call service to create session
 	logger.Infof(ctx, "Calling session service to create session")
 	createdSession, err := h.sessionService.CreateSession(ctx, createdSession)

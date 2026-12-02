@@ -17,6 +17,9 @@ type CreateSessionRequest struct {
 	// be an absolute path already present in the user-approved ProjectDirs
 	// list. Empty means the session gets an auto-allocated workspace.
 	ProjectDir string `json:"project_dir,omitempty"`
+	// ProjectID scopes retrieval to this project (universal KBs always included).
+	// Empty means a universal ("universal-only") session.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // GenerateTitleRequest defines the request structure for generating a session title
@@ -95,6 +98,10 @@ type CreateKnowledgeQARequest struct {
 
 	// ReasoningEffort overrides thinking for this request; empty inherits the agent configuration.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+
+	// ProjectID scopes retrieval to this project (universal KBs always included).
+	// Empty falls back to the session's bound project.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // AttachmentUpload represents a file attachment upload from the client
@@ -134,6 +141,10 @@ type SearchKnowledgeRequest struct {
 	// chunk, returning the parent body with the matched child ids.
 	ParentSlotAggregation bool                 `json:"parent_slot_aggregation,omitempty"`
 	Rerank                *types.RerankOptions `json:"rerank,omitempty"` // Rerank override
+
+	// ProjectID scopes the search to this project (universal KBs always included).
+	// Empty means universal only.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // StopSessionRequest represents the stop session request

@@ -95,6 +95,10 @@ type Session struct {
 	Description string `json:"description"`
 	// Workspace ID
 	TenantID uint64 `json:"tenant_id"   gorm:"index"`
+	// ProjectID is the project this session is bound to; nil means a
+	// universal ("universal-only") context. Retrieval scopes to this project
+	// (universal knowledge bases are always included).
+	ProjectID *string `json:"project_id,omitempty" gorm:"column:project_id;type:varchar(36);index;default:null"`
 	// Kind is empty for ordinary chats and SessionKindAssistant for assistant
 	// conversations; it is set at creation and never updated.
 	Kind string `json:"kind" gorm:"column:kind;type:varchar(32);not null;default:''"`

@@ -194,6 +194,19 @@ func uploadOnlyQuery(ctx context.Context, req *CreateKnowledgeQARequest) string 
 	return types.UploadOnlyQuestion(types.LanguageFromContextOrDefault(ctx))
 }
 
+// resolveEffectiveProjectID returns the project scope for this request:
+// the explicit request value wins; otherwise the session's bound project;
+// otherwise "" (universal only).
+func resolveEffectiveProjectID(requestProjectID string, session *types.Session) string {
+	if requestProjectID != "" {
+		return requestProjectID
+	}
+	if session != nil && session.ProjectID != nil {
+		return *session.ProjectID
+	}
+	return ""
+}
+
 // parseQARequest parses and validates a QA request, returns the request context
 func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestContext, *CreateKnowledgeQARequest, error) {
 	receivedAt := time.Now()
@@ -290,6 +303,12 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	if session.Kind == types.SessionKindAutomation {
 		return nil, nil, errors.NewForbiddenError("automation conversations do not accept manual messages")
 	}
+
+	// Resolve the project scope for this turn: an explicit request value wins,
+	// otherwise the session's bound project, otherwise universal-only. The
+	// retrieval layer reads this from ctx to drop out-of-scope KBs.
+	effectiveProjectID := resolveEffectiveProjectID(request.ProjectID, session)
+	ctx = types.WithProjectScope(ctx, effectiveProjectID)
 
 	// Get custom agent if agent_id is provided. Backend resolves shared agent from share relation (no client-provided tenant).
 	customAgent, effectiveTenantID, sharedAgentReadOnly := h.resolveAgent(ctx, c, request.AgentID, request.AgentSourceTenantID)
@@ -1015,6 +1034,11 @@ func (h *Handler) SearchKnowledge(c *gin.Context) {
 		len(tagScopes),
 		secutils.SanitizeForLog(request.Query),
 	)
+
+	// Scope retrieval to the requested project (universal KBs always included).
+	// SearchKnowledge has no session, so the request body's project_id is the
+	// only scope source; empty means universal-only.
+	ctx = types.WithProjectScope(ctx, request.ProjectID)
 
 	// Directly call knowledge retrieval service without LLM summarization
 	retrieval, err := h.sessionService.SearchKnowledge(
