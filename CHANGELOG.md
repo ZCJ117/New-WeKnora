@@ -30,6 +30,13 @@ Changes since v0.9.0. [Release and upgrade guide](./website-docs/07-releases/v0.
 - Browse knowledge folders from the file mention picker, and inspect DocReader build information in Settings (#4700, #4769). OpenRouter's catalog adds Claude 5.5 entries (#4784).
 - The website now features teams using WeKnora. [Community showcase](https://github.com/Tencent/WeKnora/issues/4801)
 
+### Projects and scope isolation
+
+- Add a first-class **Project** entity. A knowledge base may belong to at most one project; a knowledge base with no project is **universal** and visible to every session in the workspace. Create, rename, recolor and delete projects from the new **Projects** page and pick the active project from the sidebar switcher.
+- Bind a knowledge base to a project in the knowledge-base editor, filter the knowledge-base list by project, and see each knowledge base's project on its card. Sessions carry the active project so retrieval is scoped to that project plus universal knowledge bases.
+- **Retrieval now enforces project scope.** When a chat/QA or knowledge-search request does not carry a `project_id`, the backend treats it as *universal-only* and returns only universal knowledge bases (`project_id IS NULL`). Requesting a knowledge base that belongs to a different project is dropped before retrieval and recorded as an audit event (`project_scope.drop_kb`). Deleting a project turns its knowledge bases back into universal ones; none are deleted.
+- ⚠️ **Breaking change for API callers:** previously a request without any project concept searched every knowledge base in the workspace. Now such a request only searches universal knowledge bases. Callers that relied on "search everything" must either pass the intended `project_id`, or use the tenant knowledge-base list endpoint (`GET /api/v1/knowledge-bases`, unchanged by default) to enumerate knowledge bases first.
+
 ### Deployment and upgrade
 
 - Frontend navigation and OIDC callbacks support deployments under a path prefix. [Reverse proxy configuration](./docs/subpath-deployment.md) (#4977)

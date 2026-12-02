@@ -25,7 +25,12 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// principal in the same workspace, so all of this has to survive; a
 	// detached goroutine that loses its tenant reads another tenant's rows or
 	// none at all.
-	TenantIDContextKey:         true,
+	TenantIDContextKey: true,
+	// ProjectIDContextKey carries the active project scope for retrieval. It is
+	// a RESTRICTION, not a grant: dropping it would fail open (a detached QA
+	// goroutine would search without project filtering and could surface another
+	// project's KBs). Must survive a detach just like TenantIDContextKey.
+	ProjectIDContextKey:        true,
 	CallerContextKey:           true,
 	KBGrantsContextKey:         true,
 	KBTransferContextKey:       true,
