@@ -17,6 +17,12 @@ import (
 // list of knowledge-base IDs, so 64 KiB is far above any legal request.
 const universalBindingsJSONMaxBytes = 64 << 10
 
+// universalFolderBodyMultiplier sizes the pre-parse body cap for folder
+// uploads. A folder request carries many individually-capped files, so the
+// single-file budget is multiplied by a bounded factor instead of applying a
+// per-file cap after the whole body has already been buffered.
+const universalFolderBodyMultiplier = 10
+
 // UniversalDocHandler exposes universal-document batch endpoints.
 type UniversalDocHandler struct {
 	svc interfaces.UniversalDocService
@@ -82,15 +88,16 @@ func (h *UniversalDocHandler) UploadFile(c *gin.Context) {
 
 func (h *UniversalDocHandler) UploadFolder(c *gin.Context) {
 	// Cap the body before multipart parsing; see limitUploadBody for why the
-	// check cannot live after MultipartForm.
+	// check cannot live after MultipartForm. A folder carries many files, so
+	// the body cap is the per-file budget times the folder multiplier.
 	maxSizeMB := utils.GetMaxFileSizeMB()
 	maxSize := maxSizeMB * 1024 * 1024
-	limitUploadBody(c, maxSize)
+	limitUploadBody(c, maxSize*universalFolderBodyMultiplier)
 
 	form, err := c.MultipartForm()
 	if err != nil {
 		if isRequestBodyTooLarge(err) {
-			_ = c.Error(errors.NewBadRequestError(fmt.Sprintf("File size cannot exceed %dMB", maxSizeMB)))
+			_ = c.Error(errors.NewBadRequestError("Folder upload exceeds the allowed size"))
 			return
 		}
 		_ = c.Error(errors.NewBadRequestError("Folder upload failed").WithDetails(err.Error()))
