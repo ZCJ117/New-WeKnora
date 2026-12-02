@@ -37,6 +37,7 @@ const props = withDefaults(defineProps<{
   hideScopes?: boolean
   countAll?: number
   countMine?: number
+  countUniversal?: number
   countFavorites?: number
   countRecents?: number
   countCreated?: number
@@ -58,6 +59,7 @@ const scopes = computed(() => props.mode === 'organization' ? [
   { value: 'favorites', label: t('listSpaceSidebar.favorites'), count: props.countFavorites },
   { value: 'recents', label: t('listSpaceSidebar.recents'), count: props.countRecents },
   { value: 'mine', label: t('listSpaceSidebar.workspace'), count: props.countMine },
+  { value: 'universal', label: t('listSpaceSidebar.universal'), count: props.countUniversal },
 ])
 const selectedSpace = computed(() => scopes.value.some(s => s.value === props.modelValue) ? '' : props.modelValue)
 const spaceOptions = computed(() => (orgStore.organizations || [])

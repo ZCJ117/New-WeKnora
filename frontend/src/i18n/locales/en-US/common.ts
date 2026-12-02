@@ -356,7 +356,8 @@ export default {
     workspace: 'Workspace',
     spaces: 'Shared with me',
     favorites: 'Starred',
-    recents: 'Recent'
+    recents: 'Recent',
+    universal: 'Universal'
   },
   resourceOrigin: {
     mine: 'Mine',

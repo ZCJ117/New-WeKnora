@@ -358,6 +358,11 @@
           </template>
         </div>
 
+        <UniversalDocPanel
+          v-if="spaceSelection === 'universal'"
+          :active="spaceSelection === 'universal'"
+        />
+
         <div v-if="spaceSelection === 'mine' && sortedMineKbs.length > 0" class="kb-card-wrap">
           <!-- 置顶分组标题 -->
           <div v-if="sortedMineKbs[0] && sortedMineKbs[0].is_pinned" class="kb-section-header kb-section-header-pinned"
@@ -756,6 +761,7 @@ import KnowledgeBaseEditorModal from './KnowledgeBaseEditorModal.vue'
 import KbWikiBadge from './components/KbWikiBadge.vue'
 import KbTypeAvatar from './components/KbTypeAvatar.vue'
 import ResourceListToolbar from '@/components/ResourceListToolbar.vue'
+import UniversalDocPanel from './components/UniversalDocPanel.vue'
 import { matchesResourceQuery } from '@/utils/resourceListSearch'
 import ResourceOriginBadge from '@/components/ResourceOriginBadge.vue'
 import { shouldShowResourceOriginBadge } from '@/utils/card-list-badge'
@@ -891,7 +897,7 @@ const allKnowledgeBases = computed(() => kbs.value.length + sharedKbs.value.leng
 // non-org buckets — otherwise a new pseudo-scope (e.g. "favorites")
 // falls through here and triggers the per-space code paths, which
 // renders an extra "no shared KB" empty state on top of the real view.
-const RESERVED_SCOPES = new Set(['all', 'mine', 'favorites', 'recents'])
+const RESERVED_SCOPES = new Set(['all', 'mine', 'favorites', 'recents', 'universal'])
 const spaceSelectionOrgId = computed(() => {
   const s = spaceSelection.value
   return !!s && !RESERVED_SCOPES.has(s)
@@ -1213,7 +1219,7 @@ watch(spaceSelection, (val) => {
     spaceSelection.value = 'all'
     return
   }
-  if (val === 'all' || val === 'mine' || val === 'favorites' || val === 'recents' || !val) {
+  if (val === 'all' || val === 'mine' || val === 'favorites' || val === 'recents' || val === 'universal' || !val) {
     spaceKbsList.value = []
     return
   }
