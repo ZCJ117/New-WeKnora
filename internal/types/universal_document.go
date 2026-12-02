@@ -50,3 +50,20 @@ type UniversalDocBinding struct {
 }
 
 func (UniversalDocBinding) TableName() string { return "universal_doc_bindings" }
+
+// UniversalDocBatchView is the list projection returned to the UI.
+type UniversalDocBatchView struct {
+	ID            string    `json:"id"`
+	BatchKind     string    `json:"batch_kind"`
+	DisplayName   string    `json:"display_name"`
+	DocumentCount int       `json:"document_count"`
+	BoundKBIDs    []string  `json:"bound_kb_ids"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// UniversalDocResolve carries the hidden universal KB id and the per-target-KB
+// bound document IDs to inject into search targets.
+type UniversalDocResolve struct {
+	UniversalKBID string
+	ByTargetKB    map[string][]string
+}

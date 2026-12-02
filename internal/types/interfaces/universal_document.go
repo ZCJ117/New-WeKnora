@@ -2,6 +2,7 @@ package interfaces
 
 import (
 	"context"
+	"mime/multipart"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -28,4 +29,17 @@ type UniversalDocRepository interface {
 	// ListKnowledgeIDsByFolderPrefix returns the IDs of documents in kbID whose
 	// folder_path equals folderPrefix or lives under it.
 	ListKnowledgeIDsByFolderPrefix(ctx context.Context, tenantID uint64, kbID string, folderPrefix string) ([]string, error)
+}
+
+// UniversalDocService manages universal-document batches and their bindings.
+type UniversalDocService interface {
+	ListBatches(ctx context.Context, tenantID uint64) ([]*types.UniversalDocBatchView, error)
+	CreateFileBatch(ctx context.Context, tenantID uint64, creatorID string, file *multipart.FileHeader, customFileName string) (*types.UniversalDocBatch, error)
+	CreateFolderBatch(ctx context.Context, tenantID uint64, creatorID string, files []*multipart.FileHeader, relativePaths []string, folderName string) (*types.UniversalDocBatch, error)
+	SetBindings(ctx context.Context, tenantID uint64, batchID string, targetKBIDs []string) error
+	DeleteBatch(ctx context.Context, tenantID uint64, batchID string) error
+	// ResolveBoundKnowledgeIDs returns the hidden universal KB id and, for each
+	// target KB that has bound universal documents, the knowledge IDs to search
+	// alongside it.
+	ResolveBoundKnowledgeIDs(ctx context.Context, tenantID uint64, targetKBIDs []string) (*types.UniversalDocResolve, error)
 }
