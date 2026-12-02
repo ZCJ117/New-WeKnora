@@ -49,6 +49,10 @@ func (s *stubKBRepoForModelDelete) ListKnowledgeBasesByTenantID(context.Context,
 	return nil, nil
 }
 
+func (s *stubKBRepoForModelDelete) ListKnowledgeBasesByProject(context.Context, uint64, string, bool) ([]*types.KnowledgeBase, error) {
+	return nil, nil
+}
+
 func (s *stubKBRepoForModelDelete) UpdateKnowledgeBase(context.Context, *types.KnowledgeBase) error {
 	return nil
 }

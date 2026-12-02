@@ -129,6 +129,32 @@ func (r *fakeKBRepo) ListKnowledgeBasesByTenantID(_ context.Context, tenantID ui
 	return rows, nil
 }
 
+func (r *fakeKBRepo) ListKnowledgeBasesByProject(
+	_ context.Context, tenantID uint64, projectID string, includeUniversal bool,
+) ([]*types.KnowledgeBase, error) {
+	rows := make([]*types.KnowledgeBase, 0, len(r.rows))
+	for _, kb := range r.rows {
+		if kb == nil || kb.TenantID != tenantID {
+			continue
+		}
+		switch {
+		case projectID == "":
+			// Universal scope: only project_id IS NULL rows.
+			if kb.ProjectID == nil {
+				rows = append(rows, kb)
+			}
+		case kb.ProjectID == nil:
+			// Project scope with universal KBs included.
+			if includeUniversal {
+				rows = append(rows, kb)
+			}
+		case *kb.ProjectID == projectID:
+			rows = append(rows, kb)
+		}
+	}
+	return rows, nil
+}
+
 func (r *fakeKBRepo) UpdateKnowledgeBase(_ context.Context, _ *types.KnowledgeBase) error {
 	return nil
 }

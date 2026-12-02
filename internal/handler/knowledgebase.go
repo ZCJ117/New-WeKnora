@@ -657,6 +657,27 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 		return
 	}
 
+	// Optional project-scope narrowing. When a project is named (or
+	// universal_only is requested), re-query the tenant's KBs scoped to that
+	// project so another project's KBs never leak into the list. Absent both
+	// params, the full tenant list is returned (backward compatible with
+	// callers that predate projects).
+	projectID := strings.TrimSpace(c.Query("project_id"))
+	universalOnly := c.Query("universal_only") == "true"
+	includeUniversal := c.Query("include_universal") == "true"
+	if projectID != "" || universalOnly {
+		listTenant := c.GetUint64(types.TenantIDContextKey.String())
+		// universal_only ignores project_id and returns universal KBs only
+		// (projectID=="" + includeUniversal==true → project_id IS NULL branch).
+		scoped, sErr := h.service.ListKnowledgeBasesByProject(ctx, listTenant, projectID, universalOnly || includeUniversal)
+		if sErr != nil {
+			logger.ErrorWithFields(ctx, sErr, nil)
+			c.Error(apperrors.NewInternalServerError(sErr.Error()))
+			return
+		}
+		kbs = scoped
+	}
+
 	// Optional creator filter — drives the [All | Mine | Others] segmented
 	// control on the list page. We filter in-process rather than pushing
 	// down into SQL because the tenant-bounded KB list is small (typically
@@ -728,6 +749,8 @@ func filterKnowledgeBasesForAPIKeyScope(ctx context.Context, kbs []*types.Knowle
 	}
 	return filtered
 }
+
+// enrichKBCreatorNames 把 KB 列表里的 CreatorID 批量解析成展示名（username
 
 // enrichKBCreatorNames 把 KB 列表里的 CreatorID 批量解析成展示名（username
 // 优先，退化到 email）。任意一步失败都吞掉错误：creator_name 缺失只会影响
@@ -827,7 +850,11 @@ type UpdateKnowledgeBaseRequest struct {
 	// VLMConfig updates the knowledge base's multimodal (vision) config.
 	// Optional: nil means "no change", mirroring how CreateKnowledgeBase
 	// accepts a top-level vlm_config.
-	VLMConfig             *types.VLMConfig `json:"vlm_config"`
+	VLMConfig *types.VLMConfig `json:"vlm_config"`
+	// ProjectID rebinds the knowledge base to a project. Optional: nil means
+	// "no change", "" detaches it from any project (universal), any other
+	// value must reference a project in the caller's tenant.
+	ProjectID             *string `json:"project_id"`
 	questionModelProvided bool
 }
 
@@ -915,7 +942,7 @@ func (h *KnowledgeBaseHandler) UpdateKnowledgeBase(c *gin.Context) {
 		secutils.SanitizeForLog(id), secutils.SanitizeForLog(req.Name))
 
 	// Update the knowledge base
-	kb, err := h.service.UpdateKnowledgeBase(ctx, id, req.Name, req.Description, req.Config, req.VLMConfig)
+	kb, err := h.service.UpdateKnowledgeBase(ctx, id, req.Name, req.Description, req.Config, req.VLMConfig, req.ProjectID)
 	if err != nil {
 		// A rejected vlm_config is the caller's mistake, not a server failure.
 		if appErr, ok := apperrors.IsAppError(err); ok {
@@ -975,6 +1002,9 @@ type PatchKnowledgeBaseRequest struct {
 	Name *string `json:"name" extensions:"x-agent"`
 	// New description. Omit to keep it; an empty string clears it.
 	Description *string `json:"description" extensions:"x-agent"`
+	// Project binding. Omit to keep it; "" detaches the knowledge base from
+	// any project (universal), any other value must be a project in this tenant.
+	ProjectID *string `json:"project_id" extensions:"x-agent=project_id"`
 	// Embedding model. Cannot change after the knowledge base has documents.
 	EmbeddingModelID *string `json:"embedding_model_id" extensions:"x-agent=embedding_model_id"`
 	// Summary model. model.list returns the ids.
@@ -1021,6 +1051,7 @@ type knowledgeBaseUpdate struct {
 	Description string
 	Config      *types.KnowledgeBaseConfig
 	VLM         *types.VLMConfig
+	ProjectID   *string
 }
 
 // applyKnowledgeBasePatch overlays the JSON sections that are present onto
@@ -1038,6 +1069,9 @@ func applyKnowledgeBasePatch(
 	if patch.Description != nil {
 		out.Description = *patch.Description
 	}
+	// Project rebinding is a direct pass-through: nil keeps the binding, ""
+	// detaches (universal), any other value is validated by the service.
+	out.ProjectID = patch.ProjectID
 
 	cfg := &types.KnowledgeBaseConfig{ChunkingConfig: kb.ChunkingConfig}
 	used := false
@@ -1320,7 +1354,7 @@ func (h *KnowledgeBaseHandler) PatchKnowledgeBase(c *gin.Context) {
 			return
 		}
 	}
-	kb, err := h.service.UpdateKnowledgeBase(ctx, id, update.Name, update.Description, update.Config, update.VLM)
+	kb, err := h.service.UpdateKnowledgeBase(ctx, id, update.Name, update.Description, update.Config, update.VLM, update.ProjectID)
 	if err != nil {
 		if appErr, ok := apperrors.IsAppError(err); ok {
 			_ = c.Error(appErr)

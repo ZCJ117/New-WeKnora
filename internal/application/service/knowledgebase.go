@@ -67,6 +67,7 @@ type knowledgeBaseService struct {
 	audit           interfaces.AuditLogService
 	resourceCatalog interfaces.ResourceCatalog
 	wikiRepo        interfaces.WikiPageRepository
+	projectRepo     interfaces.ProjectRepository
 }
 
 // NewKnowledgeBaseService creates a new knowledge base service
@@ -91,6 +92,7 @@ func NewKnowledgeBaseService(repo interfaces.KnowledgeBaseRepository,
 	audit interfaces.AuditLogService,
 	resourceCatalog interfaces.ResourceCatalog,
 	wikiRepo interfaces.WikiPageRepository,
+	projectRepo interfaces.ProjectRepository,
 ) interfaces.KnowledgeBaseService {
 	return &knowledgeBaseService{
 		repo:            repo,
@@ -114,6 +116,7 @@ func NewKnowledgeBaseService(repo interfaces.KnowledgeBaseRepository,
 		audit:           audit,
 		resourceCatalog: resourceCatalog,
 		wikiRepo:        wikiRepo,
+		projectRepo:     projectRepo,
 	}
 }
 
@@ -125,6 +128,20 @@ func NewKnowledgeBaseService(repo interfaces.KnowledgeBaseRepository,
 //   - interfaces.KnowledgeBaseRepository: Knowledge base repository
 func (s *knowledgeBaseService) GetRepository() interfaces.KnowledgeBaseRepository {
 	return s.repo
+}
+
+// validateProjectBinding 校验 projectID（若非空）属于该租户且存在。
+func (s *knowledgeBaseService) validateProjectBinding(ctx context.Context, tenantID uint64, projectID *string) error {
+	if projectID == nil || *projectID == "" {
+		return nil
+	}
+	if s.projectRepo == nil {
+		return apperrors.NewBadRequestError("project binding unavailable")
+	}
+	if _, err := s.projectRepo.GetProjectByIDAndTenant(ctx, *projectID, tenantID); err != nil {
+		return apperrors.NewBadRequestError("project not found in this workspace")
+	}
+	return nil
 }
 
 // CreateKnowledgeBase creates a new knowledge base.
@@ -142,6 +159,9 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 	}
 	kb.CreatedAt = time.Now()
 	kb.TenantID = types.MustTenantIDFromContext(ctx)
+	if err := s.validateProjectBinding(ctx, kb.TenantID, kb.ProjectID); err != nil {
+		return nil, err
+	}
 	kb.UpdatedAt = time.Now()
 	// Record the creator so RBAC's RequireOwnershipOrRole can let
 	// Contributors edit their own KBs without granting them tenant-wide
@@ -481,6 +501,45 @@ func (s *knowledgeBaseService) ListKnowledgeBasesByTenantID(ctx context.Context,
 	return kbs, nil
 }
 
+// ListKnowledgeBasesByProject returns the tenant's knowledge bases visible in
+// the given project scope, enriched with counts and pin state. When projectID
+// is non-empty the scope is that project; includeUniversal widens it to also
+// include tenant-level (project_id IS NULL) knowledge bases. When projectID is
+// empty the scope is the universal set.
+func (s *knowledgeBaseService) ListKnowledgeBasesByProject(
+	ctx context.Context, tenantID uint64, projectID string, includeUniversal bool,
+) ([]*types.KnowledgeBase, error) {
+	kbs, err := s.repo.ListKnowledgeBasesByProject(ctx, tenantID, projectID, includeUniversal)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{
+			"tenant_id":  tenantID,
+			"project_id": projectID,
+		})
+		return nil, err
+	}
+	for _, kb := range kbs {
+		kb.EnsureDefaults()
+		switch kb.Type {
+		case types.KnowledgeBaseTypeDocument:
+			if cnt, err := s.kgRepo.CountKnowledgeByKnowledgeBaseID(ctx, tenantID, kb.ID); err == nil {
+				kb.KnowledgeCount = cnt
+			}
+		case types.KnowledgeBaseTypeFAQ:
+			if cnt, err := s.chunkRepo.CountChunksByKnowledgeBaseID(ctx, tenantID, kb.ID); err == nil {
+				kb.ChunkCount = cnt
+			}
+		}
+		if processingCount, err := s.kgRepo.CountKnowledgeByStatus(ctx, tenantID, kb.ID, []string{"pending", "processing"}); err == nil {
+			kb.IsProcessing = processingCount > 0
+			kb.ProcessingCount = processingCount
+		}
+	}
+	if userID, ok := types.UserIDFromContext(ctx); ok && userID != "" {
+		s.applyUserKBPins(ctx, tenantID, userID, kbs)
+	}
+	return kbs, nil
+}
+
 // FillKnowledgeBaseCounts fills KnowledgeCount, ChunkCount, IsProcessing, ProcessingCount for the given KB using kb.TenantID.
 func (s *knowledgeBaseService) FillKnowledgeBaseCounts(ctx context.Context, kb *types.KnowledgeBase) error {
 	if kb == nil {
@@ -596,6 +655,7 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 	description string,
 	config *types.KnowledgeBaseConfig,
 	vlmConfig *types.VLMConfig,
+	projectID *string,
 ) (*types.KnowledgeBase, error) {
 	if id == "" {
 		logger.Error(ctx, "Knowledge base ID is empty")
@@ -736,6 +796,27 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 			changedFields = append(changedFields, "vlm_config")
 		}
 		kb.VLMConfig = next
+	}
+	// Rebind the project when the caller supplied one. A non-nil pointer is
+	// authoritative: "" detaches the KB (universal), any other value must
+	// reference a project in the caller's tenant.
+	if projectID != nil {
+		next := strings.TrimSpace(*projectID)
+		var current string
+		if kb.ProjectID != nil {
+			current = *kb.ProjectID
+		}
+		if current != next {
+			if err := s.validateProjectBinding(ctx, kb.TenantID, &next); err != nil {
+				return nil, err
+			}
+			changedFields = append(changedFields, "project_id")
+			if next == "" {
+				kb.ProjectID = nil
+			} else {
+				kb.ProjectID = &next
+			}
+		}
 	}
 	kb.UpdatedAt = time.Now()
 	kb.EnsureDefaults()

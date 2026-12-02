@@ -91,6 +91,33 @@ func (r *knowledgeBaseRepository) ListKnowledgeBasesByTenantID(
 	return kbs, nil
 }
 
+// ListKnowledgeBasesByProject lists a tenant's knowledge bases scoped to a
+// project. Scope rules:
+//   - projectID == "" → universal scope, only project_id IS NULL rows.
+//   - projectID != "" && includeUniversal → project rows OR universal rows.
+//   - projectID != "" && !includeUniversal → project rows only.
+//
+// is_temporary rows are excluded and created_at DESC gives a stable order,
+// mirroring ListKnowledgeBasesByTenantID.
+func (r *knowledgeBaseRepository) ListKnowledgeBasesByProject(
+	ctx context.Context, tenantID uint64, projectID string, includeUniversal bool,
+) ([]*types.KnowledgeBase, error) {
+	var kbs []*types.KnowledgeBase
+	query := r.db.WithContext(ctx).Where("tenant_id = ? AND is_temporary = ?", tenantID, false)
+	switch {
+	case projectID == "":
+		query = query.Where("project_id IS NULL")
+	case includeUniversal:
+		query = query.Where("project_id IS NULL OR project_id = ?", projectID)
+	default:
+		query = query.Where("project_id = ?", projectID)
+	}
+	if err := query.Order("created_at DESC").Find(&kbs).Error; err != nil {
+		return nil, err
+	}
+	return kbs, nil
+}
+
 // userKBPinRow mirrors the user_kb_pins table. Kept local to the
 // repository because it never escapes the package; callers see the
 // higher-level map[kb_id]pinned_at returned by ListUserKBPinIDs.

@@ -69,6 +69,9 @@ type KnowledgeBase struct {
 	Description string `yaml:"description"             json:"description" extensions:"x-agent"`
 	// Workspace ID
 	TenantID uint64 `yaml:"tenant_id"               json:"tenant_id"`
+	// ProjectID binds this knowledge base to a project; nil means a
+	// universal / tenant-level KB visible in every project context.
+	ProjectID *string `yaml:"project_id"             json:"project_id,omitempty"             gorm:"column:project_id;type:varchar(36);index;default:null" extensions:"x-agent=project_id"`
 	// CreatorID records the user ID of whoever originally created the KB.
 	// Used by the workspace-level RBAC middleware to let Contributors edit
 	// their own KBs without granting them access to everyone else's.

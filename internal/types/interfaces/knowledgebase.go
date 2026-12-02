@@ -60,6 +60,16 @@ type KnowledgeBaseService interface {
 	// ListKnowledgeBasesByTenantID lists all knowledge bases for a specific tenant (e.g. for shared agent context).
 	ListKnowledgeBasesByTenantID(ctx context.Context, tenantID uint64) ([]*types.KnowledgeBase, error)
 
+	// ListKnowledgeBasesByProject lists the tenant's knowledge bases visible in
+	// the given project scope, enriching each with default fields. When
+	// projectID is non-empty the scope is that project; when includeUniversal
+	// is true, tenant-level (project_id IS NULL) knowledge bases are included
+	// alongside the project-bound ones. When projectID is empty the scope is
+	// the universal set (project_id IS NULL).
+	ListKnowledgeBasesByProject(
+		ctx context.Context, tenantID uint64, projectID string, includeUniversal bool,
+	) ([]*types.KnowledgeBase, error)
+
 	// UpdateKnowledgeBase updates knowledge base information
 	// Parameters:
 	//   - ctx: Context information
@@ -68,11 +78,16 @@ type KnowledgeBaseService interface {
 	//   - description: New knowledge base description
 	//   - config: Knowledge base configuration, including chunking strategy, vectorization settings, etc.
 	//   - vlmConfig: Optional multimodal (vision) config; nil means no change
+	//   - projectID: Optional project binding; nil means no change. A non-nil
+	//     pointer (including a pointer to "") rebinds the KB: "" detaches it
+	//     from any project (universal), any other value must reference a
+	//     project in the caller's tenant.
 	// Returns:
 	//   - Updated knowledge base object
 	//   - Possible errors such as not existing, insufficient permissions, etc.
 	UpdateKnowledgeBase(ctx context.Context,
 		id string, name string, description string, config *types.KnowledgeBaseConfig, vlmConfig *types.VLMConfig,
+		projectID *string,
 	) (*types.KnowledgeBase, error)
 
 	// DeleteKnowledgeBase deletes a knowledge base
@@ -208,6 +223,15 @@ type KnowledgeBaseRepository interface {
 	//   - List of knowledge base objects
 	//   - Possible errors such as database errors, etc.
 	ListKnowledgeBasesByTenantID(ctx context.Context, tenantID uint64) ([]*types.KnowledgeBase, error)
+
+	// ListKnowledgeBasesByProject lists the tenant's knowledge bases visible in
+	// the given project scope. When projectID is non-empty the scope is that
+	// project; when includeUniversal is true, tenant-level (project_id IS NULL)
+	// knowledge bases are included alongside the project-bound ones. When
+	// projectID is empty the scope is the universal set (project_id IS NULL).
+	ListKnowledgeBasesByProject(
+		ctx context.Context, tenantID uint64, projectID string, includeUniversal bool,
+	) ([]*types.KnowledgeBase, error)
 
 	// UpdateKnowledgeBase updates a knowledge base record
 	// Parameters:

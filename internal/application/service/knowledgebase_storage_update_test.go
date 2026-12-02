@@ -118,7 +118,7 @@ func TestUpdateKnowledgeBaseStorageBinding(t *testing.T) {
 			ctx = context.WithValue(ctx, types.TenantInfoContextKey, &types.Tenant{ID: tc.callerTenant})
 			updated, err := svc.UpdateKnowledgeBase(ctx, stored.ID, "after", "", &types.KnowledgeBaseConfig{
 				StorageBackendID: &tc.nextID,
-			}, nil)
+			}, nil, nil)
 			if tc.countErr != nil || tc.wantHTTP != 0 {
 				require.Error(t, err)
 				require.Nil(t, updated)

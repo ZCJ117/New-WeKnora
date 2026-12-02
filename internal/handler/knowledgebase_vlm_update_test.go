@@ -26,7 +26,7 @@ func (s *vlmUpdateKBService) GetKnowledgeBaseByID(context.Context, string) (*typ
 }
 
 func (s *vlmUpdateKBService) UpdateKnowledgeBase(
-	_ context.Context, _, _, _ string, _ *types.KnowledgeBaseConfig, _ *types.VLMConfig,
+	_ context.Context, _, _, _ string, _ *types.KnowledgeBaseConfig, _ *types.VLMConfig, _ *string,
 ) (*types.KnowledgeBase, error) {
 	s.updated = true
 	return s.kb, nil
