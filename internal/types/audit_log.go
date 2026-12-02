@@ -199,6 +199,10 @@ const (
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"
 	AuditActionFAQImportCompleted AuditAction = "faq.import_completed"
 	AuditActionFAQImportFailed    AuditAction = "faq.import_failed"
+
+	// AuditActionProjectScopeDropKB records knowledge bases dropped because
+	// they fell outside the active project scope.
+	AuditActionProjectScopeDropKB AuditAction = "project_scope.drop_kb"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

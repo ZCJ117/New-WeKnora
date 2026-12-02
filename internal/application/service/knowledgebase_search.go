@@ -247,6 +247,32 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 		return nil, err
 	}
 
+	// Project scope enforcement for the direct /hybrid-search endpoint. Only
+	// enforced when the request carried a project-scope key (handler injects
+	// it); legacy/internal callers without the key keep the old behaviour.
+	if scope, ok := types.ProjectScopeFromContext(ctx); ok {
+		allowed, dropped := filterKBIDsByProjectScope(ctx, kbs, searchKBIDs)
+		if len(dropped) > 0 {
+			auditTenantID, _ := types.TenantIDFromContext(ctx)
+			auditProjectScopeDrop(ctx, s.audit, auditTenantID, scope, searchKBIDs, dropped)
+		}
+		if len(allowed) == 0 {
+			return nil, apperrors.NewNotFoundError("knowledge base not found")
+		}
+		if len(allowed) != len(searchKBIDs) {
+			searchKBIDs = allowed
+			params.KnowledgeBaseIDs = allowed
+			// reload kbs to the allowed subset for downstream grouping
+			kbs, err = s.repo.GetKnowledgeBaseByIDs(ctx, allowed)
+			if err != nil {
+				logger.ErrorWithFields(ctx, err, map[string]interface{}{
+					"knowledge_base_ids": allowed,
+				})
+				return nil, err
+			}
+		}
+	}
+
 	// Explicit embedding-model consistency check. Multi-KB searches that
 	// span different embedding spaces would otherwise silently produce
 	// meaningless cross-model scores. Same-model wiki/graph KBs are

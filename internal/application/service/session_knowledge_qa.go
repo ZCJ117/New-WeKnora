@@ -483,6 +483,26 @@ func (s *sessionService) buildSearchTargets(
 			}
 		}
 	}
+	// Project scope enforcement: drop KBs outside the active project scope
+	// before they can become search targets. Universal KBs always pass. Only
+	// enforced when the request carried a project-scope key (handler injects
+	// it); legacy/internal callers without the key keep the old behaviour.
+	var activeProjectID string
+	scopeEnforced := false
+	if scope, ok := types.ProjectScopeFromContext(ctx); ok {
+		scopeEnforced = true
+		activeProjectID = scope
+		kbsList := make([]*types.KnowledgeBase, 0, len(kbByID))
+		for _, kb := range kbByID {
+			kbsList = append(kbsList, kb)
+		}
+		allowed, dropped := filterKBIDsByProjectScope(ctx, kbsList, knowledgeBaseIDs)
+		if len(dropped) > 0 {
+			auditProjectScopeDrop(ctx, s.audit, tenantID, scope, knowledgeBaseIDs, dropped)
+		}
+		knowledgeBaseIDs = allowed
+	}
+
 	resolveKBTenant := func(kbID string) uint64 {
 		if kbTenantMap[kbID] != 0 {
 			return kbTenantMap[kbID]
@@ -564,6 +584,11 @@ func (s *sessionService) buildSearchTargets(
 
 	for kbID, tagIDs := range tagIDsByKB {
 		if kbID == "" || len(tagIDs) == 0 {
+			continue
+		}
+		// Tag-only targets are scoped by their KB's project: a tag anchored to
+		// a KB outside the active project must not leak that KB's chunks.
+		if scopeEnforced && !kbInScope(kbByID[kbID], activeProjectID) {
 			continue
 		}
 		kbTenant := resolveKBTenant(kbID)
