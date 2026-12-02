@@ -20,7 +20,7 @@
     <t-tooltip :content="tooltipText" placement="top">
       <t-dropdown
         :options="dropdownOptions"
-        trigger="click"
+        :trigger="dropdownTrigger"
         :placement="placement"
         @click="handleActionSelect"
       >
@@ -76,6 +76,10 @@ const props = withDefaults(defineProps<{
   acceptFileTypes?: string
   supportedFileTypes?: string[]
   includeManual?: boolean
+  includeUrl?: boolean
+  uploadLabel?: string
+  uploadFolderLabel?: string
+  dropdownTrigger?: 'click' | 'hover'
   triggerIcon?: string
   triggerLabel?: string
   triggerClass?: string
@@ -86,6 +90,10 @@ const props = withDefaults(defineProps<{
   acceptFileTypes: '',
   supportedFileTypes: () => [],
   includeManual: false,
+  includeUrl: true,
+  uploadLabel: '',
+  uploadFolderLabel: '',
+  dropdownTrigger: 'click',
   triggerIcon: 'file-add',
   triggerClass: '',
   dataGuide: '',
@@ -119,21 +127,23 @@ const sourceIconProps = { size: '18px', strokeWidth: 1.7, class: 'kb-source-icon
 const dropdownOptions = computed(() => {
   const options = [
     {
-      content: t('upload.uploadDocument'),
+      content: props.uploadLabel || t('upload.uploadDocument'),
       value: 'upload',
       prefixIcon: () => h(FileAddIcon, sourceIconProps),
     },
     {
-      content: t('upload.uploadFolder'),
+      content: props.uploadFolderLabel || t('upload.uploadFolder'),
       value: 'uploadFolder',
       prefixIcon: () => h(FolderAddIcon, sourceIconProps),
     },
-    {
+  ]
+  if (props.includeUrl) {
+    options.push({
       content: t('knowledgeBase.importURL'),
       value: 'importURL',
       prefixIcon: () => h(LinkIcon, sourceIconProps),
-    },
-  ]
+    })
+  }
   if (props.includeManual) {
     options.push({
       content: t('upload.onlineEdit'),

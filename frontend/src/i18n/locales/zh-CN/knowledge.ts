@@ -1,4 +1,17 @@
 export default {
+  universalDocs: {
+    addDocument: '添加通用文档',
+    uploadDocument: '上传通用文档',
+    uploadFolder: '上传通用文件夹',
+    bindTitle: '选择生效的知识库',
+    bindHint: '勾选后，Agent 检索这些知识库时会一并检索该通用文档/文件夹。',
+    effectiveKBs: '生效知识库',
+    delete: '删除',
+    empty: '还没有通用文档，点击右上角「添加通用文档」开始上传。',
+    uploaded: '上传成功，请选择生效的知识库',
+    docCount: '{count} 个文档',
+    boundCount: '已绑定 {count} 个知识库',
+  },
   upload: {
     uploadDocument: '上传文档',
     uploadFolder: '上传文件夹',

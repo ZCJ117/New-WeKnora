@@ -1,4 +1,17 @@
 export default {
+  universalDocs: {
+    addDocument: 'Add Universal Doc',
+    uploadDocument: 'Upload Universal Doc',
+    uploadFolder: 'Upload Universal Folder',
+    bindTitle: 'Choose Knowledge Bases',
+    bindHint: 'When these knowledge bases are searched, the universal docs/folders are retrieved too.',
+    effectiveKBs: 'Effective KBs',
+    delete: 'Delete',
+    empty: 'No universal docs yet. Click "Add Universal Doc" at the top right to upload.',
+    uploaded: 'Uploaded. Choose the knowledge bases to bind.',
+    docCount: '{count} docs',
+    boundCount: 'Bound to {count} KBs',
+  },
   upload: {
     uploadDocument: 'Upload Document',
     uploadFolder: 'Upload Folder',
