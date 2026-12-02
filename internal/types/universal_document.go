@@ -1,0 +1,52 @@
+package types
+
+import "time"
+
+const (
+	// UniversalDocBatchKindFile marks a batch created from a single file upload.
+	UniversalDocBatchKindFile = "file"
+	// UniversalDocBatchKindFolder marks a batch created from a folder upload.
+	UniversalDocBatchKindFolder = "folder"
+	// UniversalDocsKBName is the name of the hidden per-tenant knowledge base
+	// that stores every universal document. It is is_temporary so user-facing
+	// KB lists exclude it.
+	UniversalDocsKBName = "__universal_docs__"
+)
+
+// UniversalDocBatch is one upload unit ("file" or "folder"). Every universal
+// document belongs to exactly one batch; a batch can be bound to many KBs.
+type UniversalDocBatch struct {
+	ID          string `json:"id"          gorm:"type:varchar(36);primaryKey"`
+	TenantID    uint64 `json:"tenant_id"   gorm:"index;not null"`
+	BatchKind   string `json:"batch_kind"  gorm:"type:varchar(16);not null"`
+	DisplayName string `json:"display_name" gorm:"type:varchar(512);not null"`
+	// FolderPath is the unique root path inside the hidden KB for folder
+	// batches (equal to the batch ID); empty for file batches.
+	FolderPath string    `json:"folder_path" gorm:"type:varchar(1024);not null;default:''"`
+	CreatorID  string    `json:"creator_id"  gorm:"type:varchar(36);index"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (UniversalDocBatch) TableName() string { return "universal_doc_batches" }
+
+// UniversalDocBatchItem links a file batch to its explicit knowledge IDs.
+// Folder batches do NOT write items; their membership is resolved by folder
+// path prefix at query time.
+type UniversalDocBatchItem struct {
+	BatchID     string `json:"batch_id"     gorm:"type:varchar(36);primaryKey"`
+	KnowledgeID string `json:"knowledge_id" gorm:"type:varchar(36);primaryKey"`
+	TenantID    uint64 `json:"tenant_id"    gorm:"index;not null"`
+}
+
+func (UniversalDocBatchItem) TableName() string { return "universal_doc_batch_items" }
+
+// UniversalDocBinding maps a batch to one target knowledge base.
+type UniversalDocBinding struct {
+	ID         string    `json:"id"           gorm:"type:varchar(36);primaryKey"`
+	TenantID   uint64    `json:"tenant_id"    gorm:"index;not null"`
+	BatchID    string    `json:"batch_id"     gorm:"type:varchar(36);not null;uniqueIndex:uq_universal_batch_kb"`
+	TargetKBID string    `json:"target_kb_id" gorm:"type:varchar(36);not null;uniqueIndex:uq_universal_batch_kb"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (UniversalDocBinding) TableName() string { return "universal_doc_bindings" }
