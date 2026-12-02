@@ -156,6 +156,7 @@ type sessionService struct {
 	webSearchStateRepo    interfaces.WebSearchStateService       // Service for web search state
 	webSearchProviderRepo interfaces.WebSearchProviderRepository // Repository for web search provider entities
 	kbShareService        interfaces.KBShareService              // Service for KB sharing operations
+	universalDocService   interfaces.UniversalDocService         // Bound universal documents injected into search targets
 	suggestionRepo        interfaces.MessageSuggestionRepository
 	sandboxMgr            sandbox.Manager // Default sandbox backend; used to reclaim per-session MicroVMs on delete
 	sandboxResolver       sandbox.TenantSandboxResolver
@@ -213,6 +214,7 @@ func NewSessionService(cfg *config.Config,
 	busyGate *SessionBusyGate,
 	backgroundWork *BackgroundWork,
 	audit interfaces.AuditLogService,
+	universalDocService interfaces.UniversalDocService,
 ) interfaces.SessionService {
 	return &sessionService{
 		cfg:                   cfg,
@@ -242,6 +244,7 @@ func NewSessionService(cfg *config.Config,
 		busyGate:              busyGate,
 		background:            backgroundWork,
 		audit:                 audit,
+		universalDocService:   universalDocService,
 	}
 }
 
