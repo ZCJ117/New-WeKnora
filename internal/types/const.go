@@ -6,6 +6,10 @@ type ContextKey string
 const (
 	// TenantIDContextKey scopes execution (repository/model queries).
 	TenantIDContextKey ContextKey = "TenantID"
+	// ProjectIDContextKey carries the active project scope for retrieval.
+	// Present with empty string means "universal only"; absent means the
+	// caller did not set a project scope (treat as universal only).
+	ProjectIDContextKey ContextKey = "ProjectID"
 	// CallerContextKey captures the authenticated resource caller.
 	CallerContextKey ContextKey = "ResourceCaller"
 	// KBGrantsContextKey carries immutable operation grants.

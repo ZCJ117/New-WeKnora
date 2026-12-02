@@ -458,3 +458,18 @@ func LanguageLocaleName(locale string) string {
 		return locale
 	}
 }
+
+// WithProjectScope marks ctx with the active project scope. An empty
+// projectID means "universal only". Always use this (even with "") when
+// enforcement is desired, so ProjectScopeFromContext reports ok=true.
+func WithProjectScope(ctx context.Context, projectID string) context.Context {
+	return context.WithValue(ctx, ProjectIDContextKey, projectID)
+}
+
+// ProjectScopeFromContext returns the active project ID and whether a scope
+// was set. ok=false means the key was absent (caller should treat as
+// universal-only). An empty pid with ok=true is an explicit universal scope.
+func ProjectScopeFromContext(ctx context.Context) (string, bool) {
+	v, ok := ctx.Value(ProjectIDContextKey).(string)
+	return v, ok
+}
