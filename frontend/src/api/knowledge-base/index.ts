@@ -44,11 +44,22 @@ export function listKnowledgeBases(params?: {
    * mine/others — they fall out of both views by design.
    */
   creator?: 'all' | 'mine' | 'others';
+  /**
+   * 项目作用域过滤。project_id 非空时只返回该项目绑定的 KB；
+   * include_universal=true 时同时包含通用 KB（project_id 为空）。
+   * universal_only=true 时只返回通用 KB（忽略 project_id）。
+   */
+  project_id?: string;
+  include_universal?: boolean;
+  universal_only?: boolean;
 }) {
   const query = new URLSearchParams();
   if (params?.agent_id) query.set('agent_id', params.agent_id);
   if (params?.agent_source_tenant_id) query.set('agent_source_tenant_id', params.agent_source_tenant_id);
   if (params?.creator && params.creator !== 'all') query.set('creator', params.creator);
+  if (params?.project_id) query.set('project_id', params.project_id);
+  if (params?.include_universal) query.set('include_universal', 'true');
+  if (params?.universal_only) query.set('universal_only', 'true');
   const qs = query.toString();
   return get(qs ? `/api/v1/knowledge-bases?${qs}` : '/api/v1/knowledge-bases');
 }
@@ -367,6 +378,8 @@ export function createKnowledgeBase(data: {
     wiki_enabled: boolean;
     graph_enabled: boolean;
   };
+  // 项目归属：非空表示该项目专属 KB，省略/空表示通用 KB。
+  project_id?: string;
 }) {
   return post(`/api/v1/knowledge-bases`, data);
 }
@@ -402,7 +415,9 @@ export function updateKnowledgeBase(id: string, data: {
       wiki_enabled: boolean;
       graph_enabled: boolean;
     };
-  }
+  };
+  // 项目归属变更：null/省略=不变；""=解绑为通用；非空=绑定到该项目。
+  project_id?: string | null;
 }) {
   return put(`/api/v1/knowledge-bases/${id}`, data);
 }
