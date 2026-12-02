@@ -826,6 +826,8 @@ export default {
       namePlaceholder: '請輸入知識庫名稱',
       descriptionLabel: '知識庫描述',
       descriptionPlaceholder: '請輸入知識庫描述（可選）',
+      projectLabel: '所屬專案',
+      projectDesc: '將知識庫歸入某個專案後，只有該專案的會話能檢索到它；通用知識庫在所有會話可見。',
       profile: {
         title: 'AI 生成描述',
         hint: '由文件畫像聚合生成，不會覆蓋上方手寫描述；智慧代理會同時讀取兩者來判斷問題是否該在本知識庫中檢索。',

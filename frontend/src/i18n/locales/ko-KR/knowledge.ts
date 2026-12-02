@@ -826,6 +826,8 @@ export default {
       namePlaceholder: '지식베이스 이름을 입력해주세요',
       descriptionLabel: '지식베이스 설명',
       descriptionPlaceholder: '지식베이스 설명을 입력해주세요 (선택)',
+      projectLabel: '프로젝트',
+      projectDesc: '프로젝트에 귀속되면 해당 프로젝트의 대화에서만 이 지식베이스를 검색할 수 있습니다. 공용 지식베이스는 모든 대화에서 보입니다.',
       profile: {
         title: 'AI 생성 설명',
         hint: '문서 프로필 집계에서 생성됩니다. 위의 수동 설명을 덮어쓰지 않으며, 에이전트는 두 설명을 함께 읽어 질문이 이 지식베이스에 속하는지 판단합니다.',

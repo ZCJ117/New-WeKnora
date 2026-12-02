@@ -634,10 +634,26 @@ export default {
       }
     }
   },
+  project: {
+    title: '项目',
+    create: '新建项目',
+    edit: '编辑项目',
+    name: '名称',
+    description: '描述',
+    color: '颜色',
+    currentProject: '当前项目',
+    universal: '通用（无项目）',
+    filterAll: '全部项目',
+    empty: '暂无项目',
+    ops: '操作',
+    deleteTitle: '删除项目',
+    deleteHint: '删除后该项目下的知识库将变为通用，不会被删除。',
+  },
   menu: {
     sessionInProgress: '会话进行中',
     sessionUnread: '有新回复',
     knowledgeBase: '知识库',
+    projects: '项目',
     agents: '智能体',
     automations: '自动化',
     artifacts: '产物',

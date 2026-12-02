@@ -26,6 +26,18 @@
       <ResourceListToolbar v-if="!authStore.isLiteMode" v-model="spaceSelection" v-model:query="keyword" :count-all="allKnowledgeBases"
       :count-mine="kbs.length" :count-by-org="effectiveSharedCountByOrg" :count-favorites="kbFavoritesCount"
       :count-recents="kbRecentsCount" />
+      <div v-if="!authStore.isLiteMode" class="project-filter-row">
+        <t-select
+          v-model="projectFilter"
+          :options="projectFilterOptions"
+          :placeholder="$t('project.filterAll')"
+          clearable
+          class="project-filter"
+          @change="onProjectFilterChange"
+        >
+          <template #prefixIcon><t-icon name="folder" size="16px" /></template>
+        </t-select>
+      </div>
       <div class="kb-list-main">
         <EmptyState v-if="keyword.trim() && !(loading || spaceKbsLoading) && visibleResultCount === 0" icon="search"
           :title="$t('common.noResult')">
@@ -250,6 +262,12 @@
                       :content="$t('knowledgeList.sharedToOrgs', { count: kb.share_count })" placement="top">
                       <div class="feature-badge shared">
                         <t-icon name="share" size="14px" />
+                      </div>
+                    </t-tooltip>
+                    <t-tooltip v-if="kb.project_id" :content="projectStore.projectNameById(kb.project_id)" placement="top">
+                      <div class="feature-badge project">
+                        <t-icon name="folder" size="14px" />
+                        <span class="project-badge-name">{{ projectStore.projectNameById(kb.project_id) }}</span>
                       </div>
                     </t-tooltip>
                   </div>
@@ -483,6 +501,13 @@
                       :content="$t('knowledgeList.sharedToOrgs', { count: kb.share_count ?? 0 })" placement="top">
                       <div class="feature-badge shared">
                         <t-icon name="share" size="14px" />
+                      </div>
+                    </t-tooltip>
+                    <!-- 项目归属徽章：项目专属 KB 显示所属项目名，通用 KB 不显示 -->
+                    <t-tooltip v-if="kb.project_id" :content="projectStore.projectNameById(kb.project_id)" placement="top">
+                      <div class="feature-badge project">
+                        <t-icon name="folder" size="14px" />
+                        <span class="project-badge-name">{{ projectStore.projectNameById(kb.project_id) }}</span>
                       </div>
                     </t-tooltip>
                   </div>
@@ -720,6 +745,7 @@ import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
 import { deleteKnowledgeBase, duplicateKnowledgeBase, togglePinKnowledgeBase } from '@/api/knowledge-base'
 import { useChatResourcesStore } from '@/stores/chatResources'
+import { useProjectStore } from '@/stores/project'
 import { formatStringDate } from '@/utils/index'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -755,6 +781,7 @@ const authStore = useAuthStore()
 const { loaded: modelsReadyLoaded, isReadyForDocumentKb } = useTenantModelReadiness()
 const orgStore = useOrganizationStore()
 const chatResources = useChatResourcesStore()
+const projectStore = useProjectStore()
 const { t } = useI18n()
 const selectedResourceSort = ref<ResourceSortValue>(DEFAULT_RESOURCE_SORT)
 
@@ -772,6 +799,26 @@ const { scope: spaceSelection, creator: creatorFilter, query: keyword } = useLis
   defaultScope,
   defaultCreator: 'all',
 })
+
+// 项目筛选：'' = 全部项目（不过滤）；'__universal__' = 只看通用 KB；
+// 其它 = 该项目专属 KB + 通用 KB。筛选在服务端完成，避免项目专属 KB 串入。
+const projectFilter = ref<string>('')
+const projectFilterOptions = computed(() => [
+  { label: t('project.universal'), value: '__universal__' },
+  ...projectStore.projects.map((p) => ({ label: p.name, value: p.id })),
+])
+function projectScopeParams(): {
+  project_id?: string
+  include_universal?: boolean
+  universal_only?: boolean
+} {
+  if (projectFilter.value === '__universal__') return { universal_only: true }
+  if (projectFilter.value) return { project_id: projectFilter.value, include_universal: true }
+  return {}
+}
+function onProjectFilterChange() {
+  void fetchList(true)
+}
 
 // Per-user favorites + recents (localStorage-backed). isFavorite & touchRecent
 // are wired into card render and click handlers below. The tab counts live
@@ -807,6 +854,8 @@ interface KB {
   creator_id?: string;
   // creator_name 由后端 list 接口回填，仅用于卡片右下角来源徽章的 tooltip。
   creator_name?: string;
+  // 项目归属：非空表示该项目专属 KB；空/undefined 表示通用 KB。
+  project_id?: string;
 }
 
 const flatKnowledgeBaseSortAccessors: ResourceSortAccessors<any> = {
@@ -1144,7 +1193,7 @@ const fetchList = (force = false) => {
   // them server-side; the segmented control is also hidden whenever the
   // user is browsing the shared / per-space scopes.
   return Promise.all([
-    chatResources.fetchKnowledgeBasesForList({ creator: creatorFilter.value }, force).then(applyKbListData),
+    chatResources.fetchKnowledgeBasesForList({ creator: creatorFilter.value, ...projectScopeParams() }, force).then(applyKbListData),
     orgStore.fetchSharedKnowledgeBases({ force }),
     orgStore.fetchOrganizations({ force }),
   ]).finally(() => { loading.value = false }).then(() => {
@@ -1201,6 +1250,7 @@ useAssistantDataChange((changes) => {
 onUnmounted(() => clearTimeout(settleTimer))
 
 onMounted(() => {
+  void projectStore.fetchProjects()
   fetchList().then(() => {
     // 检查路由参数中是否有需要高亮的知识库ID
     const highlightKbId = route.query.highlightKbId as string
@@ -1883,6 +1933,20 @@ watch(keyword, () => { collapsedKbSections.value = new Set() })
     animation: wk-spin 1s linear infinite;
   }
 
+  // 项目归属徽章：窄胶囊 + 项目名，过长截断。
+  &.project {
+    background: color-mix(in srgb, var(--td-brand-color) 10%, transparent);
+    color: var(--td-brand-color-active);
+    max-width: 160px;
+
+    .project-badge-name {
+      margin-left: 4px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
   &.role-admin {
     background: color-mix(in srgb, var(--td-brand-color) 10%, transparent);
     color: var(--td-brand-color-active);
@@ -1935,6 +1999,15 @@ watch(keyword, () => { collapsedKbSections.value = new Set() })
   animation: highlightFlash 0.6s ease-in-out 3;
   border-color: var(--td-brand-color) !important;
   box-shadow: 0 0 12px color-mix(in srgb, var(--td-brand-color) 30%, transparent) !important;
+}
+
+// 项目筛选下拉：与工具栏搜索框同高，右对齐独占一行，避免挤压 tab。
+.project-filter-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-bottom: var(--app-space-3);
+
+  .project-filter { width: 200px; max-width: 100%; }
 }
 
 // 删除确认对话框样式

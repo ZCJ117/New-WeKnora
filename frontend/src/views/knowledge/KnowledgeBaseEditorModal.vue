@@ -39,6 +39,19 @@
               <p class="form-tip">{{ $t('knowledgeEditor.basic.typeDescription') }}</p>
             </div>
 
+            <!-- 所属项目：决定检索作用域，通用 KB 在所有项目可见 -->
+            <div class="form-item">
+              <label class="form-label">{{ $t('knowledgeEditor.basic.projectLabel') }}</label>
+              <t-select
+                v-model="formData.project_id"
+                :options="projectOptions"
+                :placeholder="$t('project.universal')"
+                clearable
+                data-guide="kb-create-project"
+              />
+              <p class="form-tip">{{ $t('knowledgeEditor.basic.projectDesc') }}</p>
+            </div>
+
             <!-- 索引策略 (紧跟类型选择) -->
             <div v-if="!isFAQ" class="form-item">
               <label class="form-label required">{{ $t('knowledgeEditor.indexing.title') }}</label>
@@ -662,6 +675,7 @@ import { useChatResourcesStore } from '@/stores/chatResources'
 import { selectInitialModelId } from '@/utils/modelDefaults'
 import { copyWithToast } from '@/utils/clipboard'
 import { useEditorResourcesStore } from '@/stores/editorResources'
+import { useProjectStore } from '@/stores/project'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import KBModelConfig from './settings/KBModelConfig.vue'
@@ -683,7 +697,11 @@ const uiStore = useUIStore()
 const authStore = useAuthStore()
 const chatResources = useChatResourcesStore()
 const editorResources = useEditorResourcesStore()
+const projectStore = useProjectStore()
 const { t, te } = useI18n()
+
+// 所属项目下拉：空表示通用（无项目），选项来自项目 store。
+const projectOptions = computed(() => projectStore.projects.map((p) => ({ label: p.name, value: p.id })))
 
 // The attribute panel and the OCR conditions are both rendered from the
 // registry, in the operator's language: the registry supplies the wording and
@@ -958,6 +976,8 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
     type,
     name: '',
     description: '',
+    // 所属项目：null=通用（无项目）。创建时由下拉写入，提交时非空才绑定。
+    project_id: null as string | null,
     faqConfig: {
       indexMode: 'question_only',
       questionIndexMode: 'separate'
@@ -1123,6 +1143,8 @@ const loadKBData = async (
       type: kbType,
       name: kb.name || '',
       description: kb.description || '',
+      // 回填当前归属；null 表示通用。
+      project_id: (kb as any).project_id ?? null,
       faqConfig: {
         indexMode: kb.faq_config?.index_mode || 'question_only',
         questionIndexMode: kb.faq_config?.question_index_mode || 'separate'
@@ -1555,6 +1577,8 @@ const buildSubmitData = () => {
     name: formData.value.name,
     description: formData.value.description,
     type: formData.value.type,
+    // 创建时携带项目归属：非空=项目专属，空=通用（省略 project_id 字段）。
+    ...(formData.value.project_id ? { project_id: formData.value.project_id } : {}),
     chunking_config: {
       chunk_size: formData.value.chunkingConfig.chunkSize,
       chunk_overlap: formData.value.chunkingConfig.chunkOverlap,
@@ -1815,7 +1839,10 @@ const doSubmit = async () => {
       await updateKnowledgeBase(kbId, {
         name: data.name,
         description: data.description,
-        config: updateConfig
+        config: updateConfig,
+        // 项目归属：null → "" 表示解绑为通用；非空表示绑定到该项目。
+        // 后端同值重绑为 no-op，因此每次编辑回传当前归属是安全的。
+        project_id: formData.value.project_id ?? ''
       })
 
       // 2. 更新完整配置（模型、分块、多模态、存储引擎、知识图谱等）

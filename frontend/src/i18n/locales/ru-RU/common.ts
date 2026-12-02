@@ -634,10 +634,26 @@ export default {
       }
     }
   },
+  project: {
+    title: 'Проекты',
+    create: 'Новый проект',
+    edit: 'Редактировать проект',
+    name: 'Название',
+    description: 'Описание',
+    color: 'Цвет',
+    currentProject: 'Текущий проект',
+    universal: 'Универсальная (без проекта)',
+    filterAll: 'Все проекты',
+    empty: 'Нет проектов',
+    ops: 'Действия',
+    deleteTitle: 'Удалить проект',
+    deleteHint: 'Базы знаний этого проекта станут универсальными; ни одна не будет удалена.',
+  },
   menu: {
     sessionInProgress: 'Диалог выполняется',
     sessionUnread: 'Новый ответ',
     knowledgeBase: 'База знаний',
+    projects: 'Проекты',
     agents: 'Агенты',
     automations: 'Автоматизации',
     artifacts: 'Артефакты',

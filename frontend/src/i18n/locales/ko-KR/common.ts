@@ -634,10 +634,26 @@ export default {
       }
     }
   },
+  project: {
+    title: '프로젝트',
+    create: '새 프로젝트',
+    edit: '프로젝트 편집',
+    name: '이름',
+    description: '설명',
+    color: '색상',
+    currentProject: '현재 프로젝트',
+    universal: '공용(프로젝트 없음)',
+    filterAll: '모든 프로젝트',
+    empty: '프로젝트 없음',
+    ops: '작업',
+    deleteTitle: '프로젝트 삭제',
+    deleteHint: '삭제하면 이 프로젝트의 지식베이스는 공용으로 바뀌며, 삭제되지는 않습니다.',
+  },
   menu: {
     sessionInProgress: '대화 진행 중',
     sessionUnread: '새 답변',
     knowledgeBase: '지식베이스',
+    projects: '프로젝트',
     agents: '에이전트',
     automations: '자동화',
     artifacts: '산출물',

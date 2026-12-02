@@ -634,10 +634,26 @@ export default {
       }
     }
   },
+  project: {
+    title: '專案',
+    create: '新建專案',
+    edit: '編輯專案',
+    name: '名稱',
+    description: '描述',
+    color: '顏色',
+    currentProject: '目前專案',
+    universal: '通用（無專案）',
+    filterAll: '全部專案',
+    empty: '暫無專案',
+    ops: '操作',
+    deleteTitle: '刪除專案',
+    deleteHint: '刪除後該專案下的知識庫將變為通用，不會被刪除。',
+  },
   menu: {
     sessionInProgress: '會話進行中',
     sessionUnread: '有新回覆',
     knowledgeBase: '知識庫',
+    projects: '專案',
     agents: '智慧代理',
     automations: '自動化',
     artifacts: '產物',

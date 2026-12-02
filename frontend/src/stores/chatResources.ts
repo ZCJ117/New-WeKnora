@@ -155,18 +155,33 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   }
 
   /**
-   * 知识库列表（支持 creator 筛选）。creator=all 走共享快照供对话页复用。
+   * 知识库列表（支持 creator 筛选与项目作用域筛选）。creator=all 且无项目
+   * 作用域时走共享快照供对话页复用；带项目作用域时列表页专用、不进快照，
+   * 直接透传请求，避免项目专属 KB 混入通用快照造成串项目。
    */
   async function fetchKnowledgeBasesForList(
-    params?: { creator?: ListCreatorFilter },
+    params?: {
+      creator?: ListCreatorFilter
+      project_id?: string
+      include_universal?: boolean
+      universal_only?: boolean
+    },
     force = false,
   ): Promise<any[]> {
     const creator = params?.creator ?? 'all'
-    // 带 creator 过滤的列表是列表页专用、不进快照，直接透传请求。
+    const hasProjectScope = Boolean(
+      params?.project_id || params?.include_universal || params?.universal_only,
+    )
+    // 带 creator 过滤或项目作用域的列表是列表页专用、不进快照，直接透传请求。
     // 写操作后的强刷同时把全量快照刷一遍，否则对话输入栏会看到已删除的知识库。
-    if (creator !== 'all') {
+    if (creator !== 'all' || hasProjectScope) {
       if (force) void ensureKnowledgeBases(true).catch(() => {})
-      const res: any = await listKnowledgeBases({ creator })
+      const res: any = await listKnowledgeBases({
+        creator,
+        project_id: params?.project_id,
+        include_universal: params?.include_universal,
+        universal_only: params?.universal_only,
+      })
       return res?.data && Array.isArray(res.data) ? res.data : []
     }
     await ensureKnowledgeBases(force)

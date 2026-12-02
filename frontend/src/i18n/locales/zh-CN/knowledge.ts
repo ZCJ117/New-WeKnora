@@ -826,6 +826,8 @@ export default {
       namePlaceholder: '请输入知识库名称',
       descriptionLabel: '知识库描述',
       descriptionPlaceholder: '请输入知识库描述（可选）',
+      projectLabel: '所属项目',
+      projectDesc: '将知识库归入某个项目后，只有该项目的会话能检索到它；通用知识库在所有会话可见。',
       profile: {
         title: 'AI 生成描述',
         hint: '由文档画像聚合生成，不会覆盖上方手写描述；智能体会同时读取两者来判断问题是否该在本知识库中检索。',

@@ -290,6 +290,7 @@ import { provideChatReferencesDrawer } from '@/composables/useChatReferencesDraw
 import { provideChatAttachmentPreviewDrawer } from '@/composables/useChatAttachmentPreviewDrawer';
 import { useSessionActivityStore } from '@/stores/sessionActivity';
 import { useAssistantStore } from '@/stores/assistant';
+import { useProjectStore } from '@/stores/project';
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext';
 import { respondToPageAction } from '@/utils/pageActionResponder';
 import { provideChatSandboxPanel } from '@/composables/useChatSandboxPanel';
@@ -479,6 +480,8 @@ watch(promptDock.prompts, prompts => { childTabs.attention.value = prompts.lengt
 
 // The answer the user asked the assistant about, until they leave the session.
 const assistant = useAssistantStore();
+// 当前项目作用域：新会话请求带上 project_id，让后端检索按项目隔离。
+const projectStore = useProjectStore();
 const askedMessage = ref({ sessionId: '', messageId: '' });
 useAssistantPageContext(() => {
     const asked = askedMessage.value;
@@ -1746,6 +1749,8 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         session_id: session_id.value,
         knowledge_base_ids: kbIds,
         knowledge_ids: knowledgeIds,
+        // 当前项目作用域：null=不传（继承会话归属）；非空=按该项目检索。
+        project_id: projectStore.currentProjectId,
         agent_enabled: agentEnabled,
         agent_id: selectedAgentId,
         agent_source_tenant_id: selectedAgentSourceTenantId,

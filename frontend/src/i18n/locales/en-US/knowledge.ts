@@ -967,6 +967,8 @@ export default {
       namePlaceholder: 'Enter knowledge base name',
       descriptionLabel: 'Knowledge Base Description',
       descriptionPlaceholder: 'Enter knowledge base description (optional)',
+      projectLabel: 'Project',
+      projectDesc: 'Once assigned to a project, only that project\'s sessions can retrieve this knowledge base; universal knowledge bases are visible in every session.',
       profile: {
         title: 'AI-generated description',
         hint: 'Derived from the document profiles. It never overwrites the manual description above; agents read both to decide whether a question belongs to this knowledge base.',
