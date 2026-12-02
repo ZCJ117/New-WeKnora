@@ -72,7 +72,7 @@
 - `name = '__universal_docs__'`，`type = document`，`is_temporary = true`，`project_id = NULL`。
 - 由 `ensureUniversalDocsKB(ctx, tenantID)` 懒创建：先查 `(tenant_id, name='__universal_docs__', is_temporary=true)`，无则 `CreateKnowledgeBase`。
 - 因 `is_temporary=true`，现有 `ListKnowledgeBasesByTenantID` / `ListKnowledgeBasesByProject` 会**自动排除**它，不会污染用户的 KB 列表（已核实 `knowledgebase.go:83-135`）。
-- 它需要 embedding 模型才能检索。**决策**：创建时沿用租户默认 embedding 模型（`CreateKnowledgeBase` 的 `EnsureDefaults`/`applyTenantDefaultStorageProvider` 已处理默认值）；若租户未配置任何 embedding 模型，通用上传仍可入库但检索时该库不参与向量召回（与现有 KB 行为一致，不特判）。
+- 它需要 embedding 模型才能检索。**决策**：创建时通过 `modelService.ListModels` + `types.PickDefaultModel(models, ModelTypeEmbedding)` 解析租户默认 embedding 模型（工作区默认 → 部署默认 → 首个可用模型，与 `evaluation.go` 同一范式），写入隐藏库的 `EmbeddingModelID`；若租户没有任何可用 embedding 模型，隐藏库仍会创建（上传成功入库），但文档无法向量化、检索时该库不参与召回（不特判）。
 
 ### 4.2 新增表 `universal_doc_batches`（上传批次）
 
