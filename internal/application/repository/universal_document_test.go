@@ -79,4 +79,9 @@ func TestUniversalDocRepository_ListKnowledgeIDsByFolderPrefix(t *testing.T) {
 	ids, err := repo.ListKnowledgeIDsByFolderPrefix(ctx, 7, "ukb", "batchA")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"k1", "k2"}, ids)
+
+	// An empty prefix must never mean "all docs in the KB".
+	ids, err = repo.ListKnowledgeIDsByFolderPrefix(ctx, 7, "ukb", "")
+	require.NoError(t, err)
+	assert.Empty(t, ids)
 }

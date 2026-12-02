@@ -13,10 +13,12 @@ import (
 
 type stubUniversalResolver struct {
 	interfaces.UniversalDocService
-	res *types.UniversalDocResolve
+	res      *types.UniversalDocResolve
+	gotKBIDs []string
 }
 
-func (s *stubUniversalResolver) ResolveBoundKnowledgeIDs(_ context.Context, _ uint64, _ []string) (*types.UniversalDocResolve, error) {
+func (s *stubUniversalResolver) ResolveBoundKnowledgeIDs(_ context.Context, _ uint64, targetKBIDs []string) (*types.UniversalDocResolve, error) {
+	s.gotKBIDs = append([]string(nil), targetKBIDs...)
 	return s.res, nil
 }
 
@@ -73,4 +75,19 @@ func TestBuildSearchTargets_NoBindingsNoInjection(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, targets, 1)
 	assert.Equal(t, types.SearchTargetTypeKnowledgeBase, targets[0].Type)
+}
+
+func TestBuildSearchTargets_InjectionOnlyForFullySearchedKBs(t *testing.T) {
+	svc := newTagTargetSessionService()
+	stub := &stubUniversalResolver{res: &types.UniversalDocResolve{ByTargetKB: map[string][]string{}}}
+	svc.universalDocService = stub
+
+	targets, err := svc.buildSearchTargets(tagTargetContext(), 100,
+		[]string{"doc-kb", "faq-kb", "ghost-kb"}, nil,
+		[]types.TagScope{{KnowledgeBaseID: "doc-kb", TagIDs: []string{"tag-a"}}})
+	require.NoError(t, err)
+	require.NotNil(t, targets)
+	// doc-kb is tag-scoped (partial) and ghost-kb is unfetchable, so only the
+	// fully-searched faq-kb is handed to the universal-doc resolver.
+	assert.Equal(t, []string{"faq-kb"}, stub.gotKBIDs)
 }

@@ -462,6 +462,10 @@ func (s *sessionService) buildSearchTargets(
 
 	// Track which KBs are fully searched
 	fullKBSet := make(map[string]bool)
+	// fullKBIDs mirrors the resolved full-KB targets (the KBs actually searched
+	// in full after permission and tag-scope filtering), so universal-doc
+	// injection only follows KBs that survived resolution.
+	var fullKBIDs []string
 
 	// First pass: batch-fetch KBs, then resolve tenant per ID (tenant scope already set by caller)
 	permissions := kbReadPermissions(ctx, s.kbShareService)
@@ -527,6 +531,13 @@ func (s *sessionService) buildSearchTargets(
 			}
 			if len(tagIDsByKB[kbID]) > 0 {
 				continue
+			}
+			// Only KBs whose metadata actually resolved count as "fully searched"
+			// for universal-doc injection. resolveKBTenant falls back to the caller
+			// tenant for an unfetchable KB (so its full target is still emitted for
+			// legacy callers), but such a phantom KB must not pull in bound docs.
+			if kbByID[kbID] != nil {
+				fullKBIDs = append(fullKBIDs, kbID)
 			}
 			targets = append(targets, &types.SearchTarget{
 				Type:            types.SearchTargetTypeKnowledgeBase,
@@ -642,15 +653,15 @@ func (s *sessionService) buildSearchTargets(
 	}
 
 	logger.Infof(ctx, "Built %d search targets: %d full KB, %d partial/tag KB, kbTenantMap=%v",
-		len(targets), len(knowledgeBaseIDs), len(targets)-len(knowledgeBaseIDs), kbTenantMap)
+		len(targets), len(fullKBIDs), len(targets)-len(fullKBIDs), kbTenantMap)
 
 	// Inject universal documents bound to the fully-searched KBs. Their chunks
 	// live in the hidden universal KB, so we add ONE knowledge-scoped target on
 	// that hidden KB carrying the union of bound doc IDs. The hidden KB carries
 	// the embedding model the documents were vectorized with — using a user KB
 	// id here would search the wrong vector space and recall nothing.
-	if s.universalDocService != nil && len(knowledgeBaseIDs) > 0 {
-		resolved, err := s.universalDocService.ResolveBoundKnowledgeIDs(ctx, tenantID, knowledgeBaseIDs)
+	if s.universalDocService != nil && len(fullKBIDs) > 0 {
+		resolved, err := s.universalDocService.ResolveBoundKnowledgeIDs(ctx, tenantID, fullKBIDs)
 		if err != nil {
 			logger.Warnf(ctx, "resolve bound universal docs failed: %v", err)
 		} else if resolved != nil && resolved.UniversalKBID != "" && len(resolved.ByTargetKB) > 0 {

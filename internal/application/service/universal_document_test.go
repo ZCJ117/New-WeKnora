@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"mime/multipart"
 	"testing"
 
@@ -81,6 +82,35 @@ func (f *fakeKnowledgeServiceForUniversal) DeleteKnowledge(_ context.Context, id
 	return f.db.Where("id = ?", id).Delete(&types.Knowledge{}).Error
 }
 
+// fakeModelServiceForUniversal returns a fixed model list for
+// resolveDefaultEmbeddingModelID.
+type fakeModelServiceForUniversal struct {
+	interfaces.ModelService
+	models []*types.Model
+	err    error
+}
+
+func (f *fakeModelServiceForUniversal) ListModels(_ context.Context) ([]*types.Model, error) {
+	return f.models, f.err
+}
+
+// raceCreateKBService simulates a concurrent replica that persists the KB row
+// but then loses the unique-index race and reports an error, so the caller must
+// re-find and adopt the row.
+type raceCreateKBService struct {
+	*fakeKBService
+}
+
+func (f *raceCreateKBService) CreateKnowledgeBase(_ context.Context, kb *types.KnowledgeBase) (*types.KnowledgeBase, error) {
+	if kb.ID == "" {
+		kb.ID = "ukb-race"
+	}
+	if f.db != nil {
+		_ = f.db.Create(kb).Error
+	}
+	return nil, errors.New("simulated unique race")
+}
+
 func newUniversalDocServiceForTest(t *testing.T) (*universalDocService, *gorm.DB, *fakeKBService) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
@@ -150,4 +180,83 @@ func TestSetBindings_RejectsUnknownTargetKB(t *testing.T) {
 
 	err := svc.SetBindings(ctx, 7, "b1", []string{"kb1", "ghost"})
 	require.Error(t, err)
+}
+
+func TestEnsureUniversalDocsKB_SetsDefaultEmbeddingModel(t *testing.T) {
+	svc, _, _ := newUniversalDocServiceForTest(t)
+	svc.modelService = &fakeModelServiceForUniversal{models: []*types.Model{
+		{ID: "emb-inactive", Type: types.ModelTypeEmbedding, Status: types.ModelStatusDownloading},
+		{ID: "emb-1", Type: types.ModelTypeEmbedding, Status: types.ModelStatusActive},
+		{ID: "chat-1", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+	}}
+
+	kb1, err := svc.ensureUniversalDocsKB(context.Background(), 7)
+	require.NoError(t, err)
+	assert.Equal(t, "emb-1", kb1.EmbeddingModelID)
+}
+
+func TestEnsureUniversalDocsKB_NoEmbeddingModelLeavesEmpty(t *testing.T) {
+	svc, _, _ := newUniversalDocServiceForTest(t)
+	svc.modelService = &fakeModelServiceForUniversal{models: []*types.Model{
+		{ID: "chat-1", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+	}}
+
+	kb1, err := svc.ensureUniversalDocsKB(context.Background(), 7)
+	require.NoError(t, err)
+	assert.Empty(t, kb1.EmbeddingModelID)
+}
+
+func TestEnsureUniversalDocsKB_AdoptsRowCreatedByConcurrentReplica(t *testing.T) {
+	svc, _, kbSvc := newUniversalDocServiceForTest(t)
+	svc.kbService = &raceCreateKBService{fakeKBService: kbSvc}
+
+	kb1, err := svc.ensureUniversalDocsKB(context.Background(), 7)
+	require.NoError(t, err)
+	require.NotNil(t, kb1)
+	assert.Equal(t, "ukb-race", kb1.ID)
+
+	// A second call finds and reuses the adopted row without touching the racer.
+	kb2, err := svc.ensureUniversalDocsKB(context.Background(), 7)
+	require.NoError(t, err)
+	assert.Equal(t, "ukb-race", kb2.ID)
+}
+
+func TestCreateFolderBatch_RejectsEscapingRelativePaths(t *testing.T) {
+	rejected := []string{"../evil.md", "a/../../evil.md", "..", "..\\evil.md", "/../evil.md"}
+	for _, rel := range rejected {
+		t.Run("reject "+rel, func(t *testing.T) {
+			svc, _, kbSvc := newUniversalDocServiceForTest(t)
+			_, err := svc.CreateFolderBatch(context.Background(), 7, "creator",
+				[]*multipart.FileHeader{{Filename: "a.md"}}, []string{rel}, "folder")
+			require.Error(t, err)
+			assert.Empty(t, kbSvc.created)
+		})
+	}
+
+	accepted := map[string]string{
+		"folder/sub/a.md":   "folder/sub/a.md",
+		"folder\\sub\\a.md": "folder/sub/a.md",
+	}
+	for in, want := range accepted {
+		got, err := sanitizeFolderRelativePath(in)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+}
+
+func TestListBatches_DoesNotCreateHiddenKB(t *testing.T) {
+	svc, _, kbSvc := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "bf", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+	}))
+	require.NoError(t, svc.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{
+		{BatchID: "bf", KnowledgeID: "k1", TenantID: 7},
+	}))
+
+	views, err := svc.ListBatches(ctx, 7)
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	assert.Equal(t, 1, views[0].DocumentCount)
+	assert.Empty(t, kbSvc.created)
 }

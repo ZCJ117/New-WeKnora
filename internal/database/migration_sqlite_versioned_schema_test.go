@@ -64,7 +64,7 @@ var versionedSQLiteColumns = map[string][]string{
 		"pending_subtasks_count", "profile", // 000056, 000101
 		"lifecycle_status", "valid_from", "valid_to", "superseded_by", "lifecycle_note", // 000054
 	},
-	"knowledge_bases":       {"profile_config", "generated_profile"},                       // 000101
+	"knowledge_bases": {"profile_config", "generated_profile"}, // 000101
 	// 000034/085/097/105/119
 	"messages": {"attachments", "usage", "sandbox_checkpoint", "context_checkpoint", "run_state"},
 	"sessions": {
@@ -125,6 +125,8 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 		"SQLite migrations must add the session/created_at index") // 000106
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_live_attachments"),
 		"SQLite migrations must index live user message references")
+	require.True(t, sqliteIndexExists(t, db, "uq_knowledge_bases_universal_docs"),
+		"SQLite migrations must add the universal-docs hidden-KB unique backstop")
 	assertSQLiteAgentHistoryQueriesUseTheIndex(t, db)
 
 	var catalogVersion int

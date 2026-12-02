@@ -20,6 +20,7 @@ type universalDocService struct {
 	repo             interfaces.UniversalDocRepository
 	kbService        interfaces.KnowledgeBaseService
 	knowledgeService interfaces.KnowledgeService
+	modelService     interfaces.ModelService
 	db               *gorm.DB
 	ensureGroup      singleflight.Group
 }
@@ -29,12 +30,14 @@ func NewUniversalDocService(
 	repo interfaces.UniversalDocRepository,
 	kbService interfaces.KnowledgeBaseService,
 	knowledgeService interfaces.KnowledgeService,
+	modelService interfaces.ModelService,
 	db *gorm.DB,
 ) interfaces.UniversalDocService {
 	return &universalDocService{
 		repo:             repo,
 		kbService:        kbService,
 		knowledgeService: knowledgeService,
+		modelService:     modelService,
 		db:               db,
 	}
 }
@@ -51,18 +54,52 @@ func (s *universalDocService) ensureUniversalDocsKB(ctx context.Context, tenantI
 		if kb := s.findUniversalDocsKB(ctx, tenantID); kb != nil {
 			return kb, nil
 		}
-		return s.kbService.CreateKnowledgeBase(types.WithExecutionTenant(ctx, tenantID), &types.KnowledgeBase{
-			TenantID:    tenantID,
-			Name:        types.UniversalDocsKBName,
-			Type:        types.KnowledgeBaseTypeDocument,
-			IsTemporary: true,
-			Description: "Auto-managed knowledge base for universal documents",
+		embeddingModelID := s.resolveDefaultEmbeddingModelID(types.WithExecutionTenant(ctx, tenantID))
+		kb, createErr := s.kbService.CreateKnowledgeBase(types.WithExecutionTenant(ctx, tenantID), &types.KnowledgeBase{
+			TenantID:         tenantID,
+			Name:             types.UniversalDocsKBName,
+			Type:             types.KnowledgeBaseTypeDocument,
+			IsTemporary:      true,
+			Description:      "Auto-managed knowledge base for universal documents",
+			EmbeddingModelID: embeddingModelID,
 		})
+		if createErr != nil {
+			// Another replica may have won the unique-index race; adopt its row.
+			if existing := s.findUniversalDocsKB(ctx, tenantID); existing != nil {
+				return existing, nil
+			}
+			return nil, createErr
+		}
+		return kb, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return v.(*types.KnowledgeBase), nil
+}
+
+// resolveDefaultEmbeddingModelID resolves the workspace's default embedding
+// model the same way evaluation.go does: workspace default (DefaultSettings is
+// projected onto model flags by ListModels), then deployment default, then the
+// first active embedding model. Empty means the tenant has no usable embedding
+// model; the hidden KB is still created (uploads succeed) but its documents
+// cannot be vectorized, matching any KB created without an embedding model.
+func (s *universalDocService) resolveDefaultEmbeddingModelID(ctx context.Context) string {
+	if s.modelService == nil {
+		return ""
+	}
+	if _, ok := types.TenantIDFromContext(ctx); !ok {
+		return "" // ListModels requires a tenant in ctx; uploads from such callers stay unchanged.
+	}
+	models, err := s.modelService.ListModels(ctx)
+	if err != nil {
+		logger.Warnf(ctx, "list models for universal docs KB: %v", err)
+		return ""
+	}
+	if m := types.PickDefaultModel(models, types.ModelTypeEmbedding); m != nil {
+		return m.ID
+	}
+	return ""
 }
 
 func (s *universalDocService) findUniversalDocsKB(ctx context.Context, tenantID uint64) *types.KnowledgeBase {
@@ -108,12 +145,32 @@ func (s *universalDocService) CreateFileBatch(ctx context.Context, tenantID uint
 	return batch, nil
 }
 
+// sanitizeFolderRelativePath normalizes a client-supplied folder-relative path
+// and rejects anything that could escape the batch root.
+func sanitizeFolderRelativePath(rel string) (string, error) {
+	rel = strings.ReplaceAll(rel, "\\", "/")
+	rel = strings.TrimLeft(rel, "/")
+	cleaned := path.Clean(rel)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", apperrors.NewBadRequestError("invalid folder file path: " + rel)
+	}
+	return cleaned, nil
+}
+
 func (s *universalDocService) CreateFolderBatch(ctx context.Context, tenantID uint64, creatorID string, files []*multipart.FileHeader, relativePaths []string, folderName string) (*types.UniversalDocBatch, error) {
 	if len(files) == 0 {
 		return nil, apperrors.NewBadRequestError("no files in folder upload")
 	}
 	if len(files) != len(relativePaths) {
 		return nil, apperrors.NewBadRequestError("files and relativePaths length mismatch")
+	}
+	rels := make([]string, len(relativePaths))
+	for i, rel := range relativePaths {
+		cleaned, err := sanitizeFolderRelativePath(rel)
+		if err != nil {
+			return nil, err
+		}
+		rels[i] = cleaned
 	}
 	kb, err := s.ensureUniversalDocsKB(ctx, tenantID)
 	if err != nil {
@@ -124,7 +181,7 @@ func (s *universalDocService) CreateFolderBatch(ctx context.Context, tenantID ui
 
 	createdIDs := make([]string, 0, len(files))
 	for i, f := range files {
-		rel := strings.TrimLeft(relativePaths[i], "/")
+		rel := rels[i]
 		customName := path.Join(rootPath, rel)
 		k, err := s.knowledgeService.CreateKnowledgeFromFile(ctx, kb.ID, f, nil, nil, customName, nil, "web", nil)
 		if err != nil {
@@ -214,10 +271,7 @@ func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) 
 	if err != nil {
 		return nil, err
 	}
-	kb, err := s.ensureUniversalDocsKB(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
+	kb := s.findUniversalDocsKB(ctx, tenantID)
 	views := make([]*types.UniversalDocBatchView, 0, len(batches))
 	for _, b := range batches {
 		bindings, err := s.repo.ListBindingsByBatch(ctx, b.ID)
@@ -230,11 +284,13 @@ func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) 
 		}
 		var docCount int
 		if b.BatchKind == types.UniversalDocBatchKindFolder {
-			ids, err := s.repo.ListKnowledgeIDsByFolderPrefix(ctx, tenantID, kb.ID, b.FolderPath)
-			if err != nil {
-				return nil, err
+			if kb != nil {
+				ids, err := s.repo.ListKnowledgeIDsByFolderPrefix(ctx, tenantID, kb.ID, b.FolderPath)
+				if err != nil {
+					return nil, err
+				}
+				docCount = len(ids)
 			}
-			docCount = len(ids)
 		} else {
 			items, err := s.repo.ListBatchItems(ctx, b.ID)
 			if err != nil {

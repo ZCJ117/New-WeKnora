@@ -113,17 +113,18 @@ func (r *universalDocRepository) DeleteBindingsByBatch(ctx context.Context, batc
 }
 
 func (r *universalDocRepository) ListKnowledgeIDsByFolderPrefix(ctx context.Context, tenantID uint64, kbID string, folderPrefix string) ([]string, error) {
+	if folderPrefix == "" {
+		return nil, nil
+	}
 	var ids []string
 	query := r.db.WithContext(ctx).Model(&types.Knowledge{}).
 		Where("tenant_id = ? AND knowledge_base_id = ?", tenantID, kbID)
-	if folderPrefix != "" {
-		query = query.Where(
-			"(folder_path = ? OR folder_path LIKE ? ESCAPE ?)",
-			folderPrefix,
-			escapeLikeKeyword(folderPrefix)+"/%",
-			likeEscapeChar,
-		)
-	}
+	query = query.Where(
+		"(folder_path = ? OR folder_path LIKE ? ESCAPE ?)",
+		folderPrefix,
+		escapeLikeKeyword(folderPrefix)+"/%",
+		likeEscapeChar,
+	)
 	if err := query.Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}

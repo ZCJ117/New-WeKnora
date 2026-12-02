@@ -27,7 +27,8 @@ type UniversalDocRepository interface {
 	DeleteBindingsByBatch(ctx context.Context, batchID string) error
 
 	// ListKnowledgeIDsByFolderPrefix returns the IDs of documents in kbID whose
-	// folder_path equals folderPrefix or lives under it.
+	// folder_path equals folderPrefix or lives under it. An empty folderPrefix
+	// never matches (there is no whole-KB fallback).
 	ListKnowledgeIDsByFolderPrefix(ctx context.Context, tenantID uint64, kbID string, folderPrefix string) ([]string, error)
 }
 

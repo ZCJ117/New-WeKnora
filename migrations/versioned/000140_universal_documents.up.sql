@@ -28,3 +28,7 @@ CREATE TABLE IF NOT EXISTS universal_doc_bindings (
 CREATE INDEX IF NOT EXISTS idx_universal_doc_bindings_tenant_id ON universal_doc_bindings(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_universal_doc_bindings_target_kb ON universal_doc_bindings(target_kb_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_universal_batch_kb ON universal_doc_bindings(batch_id, target_kb_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_knowledge_bases_universal_docs
+    ON knowledge_bases(tenant_id)
+    WHERE name = '__universal_docs__' AND is_temporary = true AND deleted_at IS NULL;
