@@ -97,7 +97,7 @@ async function onFiles(files: File[]) {
     await reload()
     openBind({ id: res?.data?.id, bound_kb_ids: [] } as any)
   } catch (e: any) {
-    MessagePlugin.error(e?.message ?? 'upload failed')
+    MessagePlugin.error(e?.message || t('common.operationFailed'))
   }
 }
 
@@ -111,9 +111,13 @@ function remove(b: UniversalDocBatchView) {
   confirmDelete({
     body: `${t('universalDocs.delete')}「${b.display_name}」?`,
     onConfirm: async () => {
-      await deleteUniversalBatch(b.id)
-      MessagePlugin.success(t('common.deleteSuccess'))
-      await reload()
+      try {
+        await deleteUniversalBatch(b.id)
+        MessagePlugin.success(t('common.deleteSuccess'))
+        await reload()
+      } catch (e: any) {
+        MessagePlugin.error(e?.message || t('common.deleteFailed'))
+      }
     },
   })
 }

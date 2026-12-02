@@ -46,6 +46,8 @@ async function load() {
     kbs.value = list
       .filter((kb: any) => !kb.is_temporary)
       .map((kb: any) => ({ id: kb.id, name: kb.name }))
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('common.operationFailed'))
   } finally {
     loading.value = false
   }
@@ -77,6 +79,8 @@ async function onConfirm() {
     MessagePlugin.success(t('common.saveSuccess'))
     emit('saved')
     close()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('common.saveFailed'))
   } finally {
     saving.value = false
   }
