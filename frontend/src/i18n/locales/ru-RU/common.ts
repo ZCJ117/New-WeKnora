@@ -372,7 +372,8 @@ export default {
     workspace: 'Рабочая область',
     spaces: 'Доступно мне',
     favorites: 'Избранное',
-    recents: 'Недавние'
+    recents: 'Недавние',
+    universal: 'Универсальные'
   },
   batchManage: {
     selectAll: 'Выбрать все',

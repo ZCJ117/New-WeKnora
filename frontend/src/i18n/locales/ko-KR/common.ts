@@ -372,7 +372,8 @@ export default {
     workspace: '워크스페이스',
     spaces: '나와 공유됨',
     favorites: '즐겨찾기',
-    recents: '최근'
+    recents: '최근',
+    universal: '범용'
   },
   batchManage: {
     selectAll: '전체 선택',

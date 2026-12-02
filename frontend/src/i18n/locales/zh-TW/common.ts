@@ -372,7 +372,8 @@ export default {
     workspace: '本空間',
     spaces: '共享給我',
     favorites: '收藏',
-    recents: '最近'
+    recents: '最近',
+    universal: '通用'
   },
   batchManage: {
     selectAll: '全選',

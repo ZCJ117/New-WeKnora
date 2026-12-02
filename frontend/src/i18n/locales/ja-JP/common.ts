@@ -356,7 +356,8 @@ export default {
     workspace: 'ワークスペース',
     spaces: '共有された項目',
     favorites: 'お気に入り',
-    recents: '最近'
+    recents: '最近',
+    universal: 'ユニバーサル'
   },
   resourceOrigin: {
     mine: '自分',

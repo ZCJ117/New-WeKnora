@@ -1,4 +1,17 @@
 export default {
+  universalDocs: {
+    addDocument: '범용 문서 추가',
+    uploadDocument: '범용 문서 업로드',
+    uploadFolder: '범용 폴더 업로드',
+    bindTitle: '적용할 지식 베이스 선택',
+    bindHint: '선택한 지식 베이스를 Agent가 검색할 때 이 범용 문서/폴더도 함께 검색됩니다.',
+    effectiveKBs: '적용 지식 베이스',
+    delete: '삭제',
+    empty: '아직 범용 문서가 없습니다. 오른쪽 위의 「범용 문서 추가」를 클릭해 업로드하세요.',
+    uploaded: '업로드되었습니다. 적용할 지식 베이스를 선택하세요',
+    docCount: '문서 {count}개',
+    boundCount: '지식 베이스 {count}개에 바인딩됨'
+  },
   upload: {
     uploadDocument: '문서 업로드',
     uploadFolder: '폴더 업로드',

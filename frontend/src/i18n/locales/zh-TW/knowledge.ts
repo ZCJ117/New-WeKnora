@@ -1,4 +1,17 @@
 export default {
+  universalDocs: {
+    addDocument: '新增通用文件',
+    uploadDocument: '上傳通用文件',
+    uploadFolder: '上傳通用資料夾',
+    bindTitle: '選擇生效的知識庫',
+    bindHint: '勾選後，Agent 檢索這些知識庫時會一併檢索該通用文件/資料夾。',
+    effectiveKBs: '生效知識庫',
+    delete: '刪除',
+    empty: '還沒有通用文件，點擊右上角「新增通用文件」開始上傳。',
+    uploaded: '上傳成功，請選擇生效的知識庫',
+    docCount: '{count} 個文件',
+    boundCount: '已綁定 {count} 個知識庫'
+  },
   upload: {
     uploadDocument: '上傳文件',
     uploadFolder: '上傳資料夾',

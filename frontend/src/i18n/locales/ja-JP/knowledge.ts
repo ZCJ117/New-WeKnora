@@ -1,4 +1,17 @@
 export default {
+  universalDocs: {
+    addDocument: '汎用ドキュメントを追加',
+    uploadDocument: '汎用ドキュメントをアップロード',
+    uploadFolder: '汎用フォルダをアップロード',
+    bindTitle: '有効にするナレッジベースを選択',
+    bindHint: 'チェックしたナレッジベースを Agent が検索する際、この汎用ドキュメント/フォルダも一緒に検索されます。',
+    effectiveKBs: '有効なナレッジベース',
+    delete: '削除',
+    empty: '汎用ドキュメントはまだありません。右上の「汎用ドキュメントを追加」からアップロードしてください。',
+    uploaded: 'アップロードしました。有効にするナレッジベースを選択してください',
+    docCount: '{count} 件のドキュメント',
+    boundCount: '{count} 個のナレッジベースにバインド済み'
+  },
   upload: {
     uploadDocument: 'ドキュメントをアップロード',
     uploadFolder: 'フォルダをアップロード',
