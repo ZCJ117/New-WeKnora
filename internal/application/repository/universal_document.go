@@ -1,0 +1,131 @@
+package repository
+
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type universalDocRepository struct {
+	db *gorm.DB
+}
+
+// NewUniversalDocRepository creates a universal-document repository.
+func NewUniversalDocRepository(db *gorm.DB) interfaces.UniversalDocRepository {
+	return &universalDocRepository{db: db}
+}
+
+func (r *universalDocRepository) CreateBatch(ctx context.Context, batch *types.UniversalDocBatch) error {
+	return r.db.WithContext(ctx).Create(batch).Error
+}
+
+func (r *universalDocRepository) GetBatchByIDAndTenant(ctx context.Context, id string, tenantID uint64) (*types.UniversalDocBatch, error) {
+	var b types.UniversalDocBatch
+	if err := r.db.WithContext(ctx).Where("id = ? AND tenant_id = ?", id, tenantID).First(&b).Error; err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+func (r *universalDocRepository) ListBatchesByTenant(ctx context.Context, tenantID uint64) ([]*types.UniversalDocBatch, error) {
+	var bs []*types.UniversalDocBatch
+	if err := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&bs).Error; err != nil {
+		return nil, err
+	}
+	return bs, nil
+}
+
+func (r *universalDocRepository) DeleteBatch(ctx context.Context, id string) error {
+	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.UniversalDocBatch{}).Error
+}
+
+func (r *universalDocRepository) CreateBatchItems(ctx context.Context, items []*types.UniversalDocBatchItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Create(&items).Error
+}
+
+func (r *universalDocRepository) ListBatchItems(ctx context.Context, batchID string) ([]*types.UniversalDocBatchItem, error) {
+	var items []*types.UniversalDocBatchItem
+	if err := r.db.WithContext(ctx).Where("batch_id = ?", batchID).Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (r *universalDocRepository) DeleteBatchItems(ctx context.Context, batchID string) error {
+	return r.db.WithContext(ctx).Where("batch_id = ?", batchID).Delete(&types.UniversalDocBatchItem{}).Error
+}
+
+func (r *universalDocRepository) ReplaceBindings(ctx context.Context, tenantID uint64, batchID string, targetKBIDs []string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("batch_id = ?", batchID).Delete(&types.UniversalDocBinding{}).Error; err != nil {
+			return err
+		}
+		seen := make(map[string]bool, len(targetKBIDs))
+		rows := make([]*types.UniversalDocBinding, 0, len(targetKBIDs))
+		for _, kbID := range targetKBIDs {
+			if kbID == "" || seen[kbID] {
+				continue
+			}
+			seen[kbID] = true
+			rows = append(rows, &types.UniversalDocBinding{
+				ID:         uuid.New().String(),
+				TenantID:   tenantID,
+				BatchID:    batchID,
+				TargetKBID: kbID,
+			})
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.Create(&rows).Error
+	})
+}
+
+func (r *universalDocRepository) ListBindingsByBatch(ctx context.Context, batchID string) ([]*types.UniversalDocBinding, error) {
+	var bs []*types.UniversalDocBinding
+	if err := r.db.WithContext(ctx).Where("batch_id = ?", batchID).Find(&bs).Error; err != nil {
+		return nil, err
+	}
+	return bs, nil
+}
+
+func (r *universalDocRepository) ListBindingsByTargetKBs(ctx context.Context, tenantID uint64, targetKBIDs []string) ([]*types.UniversalDocBinding, error) {
+	if len(targetKBIDs) == 0 {
+		return nil, nil
+	}
+	var bs []*types.UniversalDocBinding
+	if err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND target_kb_id IN ?", tenantID, targetKBIDs).
+		Find(&bs).Error; err != nil {
+		return nil, err
+	}
+	return bs, nil
+}
+
+func (r *universalDocRepository) DeleteBindingsByBatch(ctx context.Context, batchID string) error {
+	return r.db.WithContext(ctx).Where("batch_id = ?", batchID).Delete(&types.UniversalDocBinding{}).Error
+}
+
+func (r *universalDocRepository) ListKnowledgeIDsByFolderPrefix(ctx context.Context, tenantID uint64, kbID string, folderPrefix string) ([]string, error) {
+	var ids []string
+	query := r.db.WithContext(ctx).Model(&types.Knowledge{}).
+		Where("tenant_id = ? AND knowledge_base_id = ?", tenantID, kbID)
+	if folderPrefix != "" {
+		query = query.Where(
+			"(folder_path = ? OR folder_path LIKE ? ESCAPE ?)",
+			folderPrefix,
+			escapeLikeKeyword(folderPrefix)+"/%",
+			likeEscapeChar,
+		)
+	}
+	if err := query.Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
