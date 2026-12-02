@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS universal_doc_batches (
     created_at   TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_universal_doc_batches_tenant_id ON universal_doc_batches(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_universal_doc_batches_creator_id ON universal_doc_batches(creator_id);
 
 CREATE TABLE IF NOT EXISTS universal_doc_batch_items (
     batch_id     VARCHAR(36) NOT NULL,
