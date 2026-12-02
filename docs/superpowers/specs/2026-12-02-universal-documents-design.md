@@ -149,8 +149,8 @@ type UniversalDocService interface {
     CreateFolderBatch(ctx context.Context, files []*multipart.FileHeader, relativePaths []string) (*UniversalDocBatch, error)
     SetBindings(ctx context.Context, batchID string, targetKBIDs []string) error
     DeleteBatch(ctx context.Context, batchID string) error
-    // 供检索注入：
-    ResolveBoundKnowledgeIDs(ctx context.Context, targetKBIDs []string) (map[string][]string, error) // targetKB -> 通用文档 ids
+    // 供检索注入：返回隐藏通用库 id + 每个目标 KB 的绑定文档 ids。
+    ResolveBoundKnowledgeIDs(ctx context.Context, tenantID uint64, targetKBIDs []string) (*types.UniversalDocResolve, error)
 }
 ```
 
@@ -161,19 +161,20 @@ type UniversalDocService interface {
 - **`CreateFolderBatch`**：先生成批次 ID → `rootPath := batchID`；`kb := ensureUniversalDocsKB`；对每个文件调用 `CreateKnowledgeFromFile(ctx, kb.ID, f, nil, nil, rootPath+"/"+relPath, ...)`；插 1 条 folder 批次（`FolderPath = rootPath`，`DisplayName` = 原文件夹名）。逐文件失败时聚合错误并清理已建文档（复用 `DeleteKnowledge`）。
 - **`SetBindings`**：校验每个 `targetKBID` 属于本租户且非临时库（`GetKnowledgeBaseByIDAndTenant`）；删除该批次旧 bindings，插入新集合；唯一索引兜底。
 - **`DeleteBatch`**：folder 批次按前缀解析文档 ids，file 批次取 items 的 ids → `BatchDeleteKnowledge`；删 bindings + items + batch 行。
-- **`ResolveBoundKnowledgeIDs`**：给定目标 KB 集合，查 bindings 找批次；file 批次查 items，folder 批次按 `folder_path` 前缀查通用库文档；返回 `targetKB -> []knowledgeID`。**folder 前缀匹配照抄 `knowledge.go:211` 的 SQL 范式。**
+- **`ResolveBoundKnowledgeIDs`**：给定目标 KB 集合，查 bindings 找批次；file 批次查 items，folder 批次按 `folder_path` 前缀查通用库文档；返回 `UniversalDocResolve{ UniversalKBID, ByTargetKB map[targetKB][]knowledgeID }`。**folder 前缀匹配照抄 `knowledge.go:211` 的 SQL 范式。**
 
 ### 5.2 检索注入（唯一改动的既有链路）
 
-在 `buildSearchTargets`（`session_knowledge_qa.go:449`）末尾，对已解析出的每个 `SearchTargetTypeKnowledgeBase` 目标：
+在 `buildSearchTargets`（`session_knowledge_qa.go:449`）末尾，对已解析出的 `SearchTargetTypeKnowledgeBase` 目标：
 
 1. 收集这些 KB 的 id；
-2. 调 `UniversalDocService.ResolveBoundKnowledgeIDs(ctx, kbIDs)`；
-3. 对每个有绑定文档的 KB，追加一个 `SearchTarget{Type: SearchTargetTypeKnowledge, KnowledgeBaseID: kbID, TenantID: kbTenant, KnowledgeIDs: 绑定文档 ids}`（若该 KB 已有 `SearchTargetTypeKnowledge` target，则合并去重，避免重复召回）；
-4. 注入的文档 id 与 KB 自身文档 id 去重。
+2. 调 `UniversalDocService.ResolveBoundKnowledgeIDs(ctx, tenantID, kbIDs)`，得到 `UniversalKBID` 与 `ByTargetKB`；
+3. 把 `ByTargetKB` 里所有绑定文档 id 合并去重，追加**一个** `SearchTarget{Type: SearchTargetTypeKnowledge, KnowledgeBaseID: UniversalKBID（隐藏库）, TenantID: tenantID, KnowledgeIDs: 合并后的文档 ids, DisableRecallThresholds: true}`；
+4. **必须用隐藏库 id 作为 target 的 `KnowledgeBaseID`**：通用文档的向量是用隐藏库的 embedding 模型生成的，用用户 KB id 会搜错向量空间、召回为空。
 
+> 一个隐藏库 target 合并所有被 @ KB 的绑定文档（同库同 embedding 模型，一次检索即可）；D4「仅检索该 KB 绑定的通用文档」仍成立——进入合并集合的只有被 @ KB 所绑定的文档。
 > 这样 `searchByTargets` 走既有 `searchSingleTarget` → `HybridSearch(KnowledgeIDs=...)` 路径，**检索器零改动**。
-> 通用文档不属于任何 Project，注入不受 project scope 过滤影响（绑定关系已限定作用域）；但注入目标 KB 本身仍需通过既有 project scope 过滤（越界 KB 连同其绑定文档一起被丢弃）。
+> 通用文档不属于任何 Project，注入不受 project scope 过滤影响（绑定关系已限定作用域）；但提取绑定文档的 KB 集合来自已通过 project scope 过滤的目标，越界 KB 连同其绑定文档一起被丢弃。
 > 非 agent 的 `knowledge-chat` 与 agent 的 `agent-chat` 共用 `buildSearchTargets`，两条链路同时生效。
 
 ---
@@ -234,8 +235,8 @@ type UniversalDocService interface {
   - `ensureUniversalDocsKB` 幂等 + 并发安全。
   - `CreateFileBatch` / `CreateFolderBatch` 落库（复用真实 sqlite 内存库，参照现有 repo 测试）。
   - `SetBindings` 校验拒绝跨租户/临时库。
-  - `ResolveBoundKnowledgeIDs`：file 批次取 items、folder 批次前缀匹配、返回 `targetKB -> ids`。
-  - `buildSearchTargets` 注入：@ KB 时目标里出现绑定通用文档 id；无绑定时不注入；越界 KB 连同绑定被丢弃。
+  - `ResolveBoundKnowledgeIDs`：file 批次取 items、folder 批次前缀匹配、返回 `UniversalKBID` + `ByTargetKB`。
+  - `buildSearchTargets` 注入：@ KB 时出现以隐藏库为 `KnowledgeBaseID` 的 knowledge target，携带绑定文档 id；无绑定时不注入。
   - `DeleteBatch` 清理 items/bindings/文档。
 - **迁移**：双库迁移可跑通；bump `expectedSQLiteMigrationVersion`。
 - **前端单测**：绑定弹窗勾选/预勾选逻辑；通用 tab 渲染；上传事件→API 调用参数。
