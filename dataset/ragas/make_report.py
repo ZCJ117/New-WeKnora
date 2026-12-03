@@ -58,6 +58,13 @@ def main():
     if os.path.exists(args.baseline):
         baseline = pd.read_csv(args.baseline, encoding="utf-8-sig")
 
+    n_q = len(df)
+    total_cells = n_q * len(COLS)
+    per_metric_missing = {c: int(df[c].isna().sum()) for c in COLS}
+    missing_by_metric = int(sum(per_metric_missing.values()))
+    wrong_rows = int((df["answer_correctness"] < 0.5).sum())
+    n_ctx = df["retrieved_contexts"].map(ctx_count)
+
     L = []
     add = L.append
     add("# WeKnora × RAGAS 评测报告")
@@ -71,7 +78,7 @@ def main():
     add("## 测试方法")
     add("")
     add("```")
-    add("① gen   RAGAS TestsetGenerator 从 PDF 分块均匀抽样 → 自动生成 9 道测试题（含标准答案）")
+    add(f"① gen   RAGAS TestsetGenerator 从 PDF 分块均匀抽样 → 自动生成 {n_q} 道测试题（含标准答案）")
     add("② ask   逐题调用 POST /knowledge-chat → 采集答案 + references 检索上下文")
     add("③ score RAGAS 五项指标打分")
     add("```")
@@ -82,7 +89,9 @@ def main():
     add("")
     add("1. **WeKnora 输出预算**：`config/config.yaml` 的 `conversation.summary.max_completion_tokens` "
         "已由 1024 调整为 **16384**。`deepseek-flash` 是推理模型，较小的输出预算会被思考过程耗尽，"
-        "导致正文无法产出。调整后 9/9 题均产出完整答案。")
+        "导致正文无法产出。调整后 "
+        f"{int((df['response'].fillna('').astype(str).str.strip() != '').sum())}/{n_q} "
+        "题均产出完整答案。")
     add("2. **RAGAS 打分参数**：`RunConfig(timeout=600, max_retries=3, max_workers=8)`，"
         "避免推理模型响应慢导致的评测超时。")
     add("3. **DeepSeek 采样限制**：`AnswerRelevancy(strictness=1)`，DeepSeek 不支持 n>1 采样。")
@@ -92,8 +101,8 @@ def main():
     add("| 指标 | 含义 | 得分 | 有效样本 |")
     add("|------|------|------|---------|")
     for c in COLS:
-        add(f"| {c} {ZH[c]} | {MEANING[c]} | **{df[c].mean():.3f}** "
-            f"| {int(df[c].notna().sum())}/9 |")
+        add(f"| {c} {ZH[c]} | {MEANING[c]} | **{fmt(df[c].mean())}** "
+            f"| {int(df[c].notna().sum())}/{n_q} |")
     add("")
     add("## 逐题明细")
     add("")
@@ -140,23 +149,38 @@ def main():
         add("")
     add("## 结论（基线快照）")
     add("")
-    add("1. **检索召回是强项**：context_recall 0.82–0.88，多数题召回 1.0，Embedding-3 + 混合检索能找回标准答案所需内容。")
-    add("2. **忠实度良好**：faithfulness 0.86，答案基本不脱离检索内容。")
-    add("3. **答案正确性偏低（0.47）**：有效样本少（9 题只有 4 题评出），且答案冗长（3–15K 字符），与简短标准答案比对吃亏。")
-    add("4. **第 9 题检索未命中**（0 个上下文）：“Mermaid 图在哪看？Plan 能不能改代码？”多主题拼接导致语义稀释、检索失败。")
-    add("5. **上下文精确率 0.62**：检索块多（13–30 块）但有效块排名不够靠前，建议调 rerank 或收紧阈值。")
+    add(f"> 以下要点按本轮 CSV 动态计算；"
+        f"有效样本即非 NaN 的题数，答案正确性有效样本 {int(df['answer_correctness'].notna().sum())}/{n_q}。")
+    add("")
+    add(f"1. **检索召回**：context_recall 均值 {fmt(df['context_recall'].mean())}，"
+        f"共 {int((df['context_recall'] >= 0.99).sum())}/{n_q} 题召回 1.0。")
+    add(f"2. **忠实度**：faithfulness 均值 {fmt(df['faithfulness'].mean())}。")
+    add(f"3. **答案正确性**：均值 {fmt(df['answer_correctness'].mean())}；"
+        f"有效 {int(df['answer_correctness'].notna().sum())}/{n_q} 题，"
+        f"其中 <0.5 的有 {wrong_rows} 题。")
+    hit = n_ctx.eq(0).sum()
+    add(f"4. **检索未命中**：检索块为 0 的题共 {int(hit)} 道"
+        + ("（见下方逐题明细的检索块列）。" if hit else "。"))
+    valid_ctx = n_ctx[n_ctx > 0]
+    ctx_range = (f"有检索结果的题 {int(valid_ctx.min())}–{int(valid_ctx.max())} 块"
+                 if len(valid_ctx) else "无有检索结果的题")
+    add(f"5. **上下文精确率**：均值 {fmt(df['context_precision'].mean())}；"
+        f"{ctx_range}，建议视排名调 rerank 或收紧阈值。")
     add("")
     add("## 数据完整性")
     add("")
-    add("9×5=45 个指标项中 32 项成功、缺失 13 项（NaN）：answer_relevancy 缺失 4、"
-        "answer_correctness 缺失 5、faithfulness/context_precision 各缺失 2。"
-        "原因：DeepSeek n=3 400 错误与大请求 400/超时。脚本已修复 strictness=1，复跑可减少缺失。")
+    missing_parts = [f"{c} 缺失 {per_metric_missing[c]}" for c in COLS if per_metric_missing[c]]
+    add(f"{n_q}×{len(COLS)}={total_cells} 个指标项中 {total_cells - missing_by_metric} 项成功、"
+        f"缺失 {missing_by_metric} 项（NaN）"
+        + ("。" if not missing_parts else
+           "：" + "、".join(missing_parts) + "。")
+        + "原因：DeepSeek n=3 400 错误与大请求 400/超时。脚本已修复 strictness=1，复跑可减少缺失。")
     add("")
     add("## 复跑方式")
     add("")
     add("```powershell")
     add("cd D:\\code\\Bytedance\\Newbusinessgame\\WeKnora\\dataset\\ragas")
-    add('$env:WEKNORA_EMAIL = "1534668781@qq.com"')
+    add('$env:WEKNORA_EMAIL = "<email>"')
     add('$env:WEKNORA_PASSWORD = "<密码>"')
     add('$env:ZHIPU_API_KEY = "<智谱key>"')
     add('$env:DEEPSEEK_API_KEY = "<DeepSeek key>"')
@@ -170,7 +194,7 @@ def main():
     add("")
     add("| 文件 | 内容 |")
     add("|------|------|")
-    add("| `testset.jsonl` | 9 道测试题（问题 + 标准答案 + 出题依据） |")
+    add(f"| `testset.jsonl` | {n_q} 道测试题（问题 + 标准答案 + 出题依据） |")
     add("| `results.jsonl` | 每题 WeKnora 答案 + 检索上下文 |")
     add("| `ragas_report.csv` | 每题五项指标明细 |")
     add("| `ragas_eval.py` | 评测脚本（gen / ask / score / all） |")
