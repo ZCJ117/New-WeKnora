@@ -172,6 +172,7 @@ type ConversationConfig struct {
 	EnableQueryExpansion     bool           `yaml:"enable_query_expansion"           json:"enable_query_expansion"`
 	EnableQueryDecomposition bool           `yaml:"enable_query_decomposition"       json:"enable_query_decomposition"`
 	ContextMaxPerDocument    int            `yaml:"context_max_per_document"         json:"context_max_per_document"`
+	ContextMaxChars          int            `yaml:"context_max_chars"               json:"context_max_chars"`
 	EnableRerank             bool           `yaml:"enable_rerank"                    json:"enable_rerank"`
 	Summary                  *SummaryConfig `yaml:"summary"                          json:"summary"`
 
@@ -203,6 +204,23 @@ type ConversationConfig struct {
 	// IntentSystemPrompts maps intent values (e.g. "greeting", "chitchat") to
 	// system prompt text. Populated by backfill from IntentPrompts templates.
 	IntentSystemPrompts map[string]string `yaml:"-" json:"-"`
+}
+
+// DefaultContextMaxChars is the character budget for passages handed to the
+// chat model when context_max_chars is unset or zero. A negative value
+// disables the CONTEXT_BUDGET stage.
+const DefaultContextMaxChars = 24000
+
+// EffectiveContextMaxChars returns the configured budget, the default for an
+// unset value, and 0 when the stage is explicitly disabled.
+func (c *ConversationConfig) EffectiveContextMaxChars() int {
+	if c != nil && c.ContextMaxChars < 0 {
+		return 0
+	}
+	if c != nil && c.ContextMaxChars > 0 {
+		return c.ContextMaxChars
+	}
+	return DefaultContextMaxChars
 }
 
 // SummaryConfig 摘要配置

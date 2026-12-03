@@ -62,6 +62,7 @@ type PipelineRequest struct {
 	EnableQueryExpansion     bool   `json:"enable_query_expansion"`
 	EnableQueryDecomposition bool   `json:"-"`
 	ContextMaxPerDocument    int    `json:"-"`
+	ContextMaxChars          int    `json:"-"`
 	RewritePromptSystem      string `json:"rewrite_prompt_system"`
 	RewritePromptUser        string `json:"rewrite_prompt_user"`
 	// QueryUnderstandModelID, when set, overrides the chat model used for
@@ -154,6 +155,8 @@ const (
 	RetrievalStageMerge = "merge"
 	// RetrievalStageFilterTopK is the FILTER_TOP_K stage.
 	RetrievalStageFilterTopK = "filter_top_k"
+	// RetrievalStageContextBudget is the CONTEXT_BUDGET stage.
+	RetrievalStageContextBudget = "context_budget"
 )
 
 // DataAnalysisFailure records that automated SQL data analysis on a retrieved
@@ -363,6 +366,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			EnableQueryExpansion:     c.EnableQueryExpansion,
 			EnableQueryDecomposition: c.EnableQueryDecomposition,
 			ContextMaxPerDocument:    c.ContextMaxPerDocument,
+			ContextMaxChars:          c.ContextMaxChars,
 			RewritePromptSystem:      c.RewritePromptSystem,
 			RewritePromptUser:        c.RewritePromptUser,
 			QueryUnderstandModelID:   c.QueryUnderstandModelID,
@@ -419,6 +423,7 @@ const (
 	CHAT_COMPLETION        EventType = "chat_completion"
 	CHAT_COMPLETION_STREAM EventType = "chat_completion_stream"
 	FILTER_TOP_K           EventType = "filter_top_k"
+	CONTEXT_BUDGET         EventType = "context_budget"
 )
 
 // PipelineBuilder dynamically assembles a pipeline as an ordered list of EventTypes.
@@ -469,6 +474,7 @@ var Pipeline = map[string][]EventType{
 		CHUNK_SEARCH,
 		CHUNK_RERANK,
 		CHUNK_MERGE,
+		CONTEXT_BUDGET,
 		INTO_CHAT_MESSAGE,
 		CHAT_COMPLETION,
 	},
@@ -479,6 +485,7 @@ var Pipeline = map[string][]EventType{
 		CHUNK_RERANK,
 		CHUNK_MERGE,
 		FILTER_TOP_K,
+		CONTEXT_BUDGET,
 		DATA_ANALYSIS,
 		INTO_CHAT_MESSAGE,
 		CHAT_COMPLETION_STREAM,

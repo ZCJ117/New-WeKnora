@@ -150,6 +150,7 @@ func (s *sessionService) KnowledgeQA(
 			EnableQueryExpansion:     s.cfg.Conversation.EnableQueryExpansion,
 			EnableQueryDecomposition: s.cfg.Conversation.EnableQueryDecomposition,
 			ContextMaxPerDocument:    s.cfg.Conversation.ContextMaxPerDocument,
+			ContextMaxChars:          s.cfg.Conversation.EffectiveContextMaxChars(),
 			RewritePromptSystem:      s.cfg.Conversation.RewritePromptSystem,
 			RewritePromptUser:        s.cfg.Conversation.RewritePromptUser,
 			WebSearchEnabled:         webSearchEnabled,
@@ -235,6 +236,7 @@ func (s *sessionService) KnowledgeQA(
 			AddIf(webSearchEnabled, types.WEB_FETCH).
 			Add(types.CHUNK_MERGE).
 			Add(types.FILTER_TOP_K).
+			Add(types.CONTEXT_BUDGET).
 			AddIf(chatManage.DataAnalysisEnabled, types.DATA_ANALYSIS).
 			Add(types.INTO_CHAT_MESSAGE).
 			Add(types.CHAT_COMPLETION_STREAM).
