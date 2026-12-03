@@ -124,3 +124,55 @@ func TestRequireKBAccessFromKnowledgeID_UniversalDeniedIs403(t *testing.T) {
 
 	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 }
+
+// TestGuardUniversalFallback_RejectsAPIKeyDeniedHiddenKB pins that an API-key
+// KB-scope denial can never be converted into a universal-doc fallback grant.
+// The caller is a tenant API key restricted to "kb-allowed"; the requested
+// document lives in the hidden universal-docs KB, which the key's allow-list
+// excludes. The guard checks the API-key scope before resolving ordinary or
+// universal access, so this must 403 with the scope error, never consult the
+// universal resolver, and never reach the handler.
+func TestGuardUniversalFallback_RejectsAPIKeyDeniedHiddenKB(t *testing.T) {
+	hidden := &types.KnowledgeBase{
+		ID: "ukb", TenantID: 2, Name: types.UniversalDocsKBName, IsTemporary: true,
+	}
+	// A resolver that WOULD grant if reached, so a leak is unambiguous.
+	universal := &stubUniversalAccess{tenantID: 2, permission: types.OrgRoleViewer}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(ErrorHandler())
+	handlerReached := false
+	r.Use(func(c *gin.Context) {
+		// API-key principal restricted to a KB allow-list that excludes "ukb".
+		ctx := types.WithTenantAPIKeyScope(c.Request.Context(), types.TenantAPIKeyScope{
+			KeyID:            42,
+			Name:             "restricted",
+			KnowledgeBaseIDs: types.StringArray{"kb-allowed"},
+		})
+		ctx = types.WithCaller(ctx, types.Caller{
+			TenantID: 2, UserID: "system-2", Role: types.TenantRoleViewer,
+		})
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	r.GET("/knowledge/:id", RequireKBAccessFromKnowledgeID(
+		"id", types.OrgRoleViewer,
+		&stubUniversalKnowledgeLookup{knowledge: &types.Knowledge{
+			ID: "ud1", KnowledgeBaseID: "ukb", TenantID: 2,
+		}},
+		&stubKBLookup{kbs: map[string]*types.KnowledgeBase{"ukb": hidden}},
+		&stubKBShareForGuard{}, nil, universal, &config.Config{},
+	), func(c *gin.Context) {
+		handlerReached = true
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/knowledge/ud1", nil))
+
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.False(t, handlerReached, "handler must not run when the API-key scope denies the hidden KB")
+	assert.False(t, universal.called, "API-key denial must not consult the universal fallback")
+	assert.NotContains(t, w.Body.String(), `"ok"`, "no success body may be produced")
+}

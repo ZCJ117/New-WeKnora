@@ -320,6 +320,58 @@ func TestGetKnowledgeBatchWithSharedAccess_ExcludesUnboundUniversalDocs(t *testi
 	assert.Empty(t, got)
 }
 
+// erroringKBShareService makes every org-share permission check fail, which is
+// how KBPermissions.Check surfaces a non-share authorization error (such as a
+// denied API-key scope) to GetKnowledgeBatchWithSharedAccess.
+type erroringKBShareService struct {
+	fakeKBShareService
+	err error
+}
+
+func (s *erroringKBShareService) CheckTenantKBPermission(
+	_ context.Context, _ string, _ uint64, _ types.TenantRole,
+) (types.OrgMemberRole, bool, error) {
+	return "", false, s.err
+}
+
+func (s *erroringKBShareService) HasTenantKBPermission(
+	_ context.Context, _ string, _ uint64, _ types.TenantRole, _ types.OrgMemberRole,
+) (bool, error) {
+	return false, s.err
+}
+
+// TestGetKnowledgeBatchWithSharedAccess_APIKeyDenialDoesNotFallback pins that
+// when the permission check errors for a document's KB (as a denied API-key
+// scope does — KBPermissions.Check re-applies the scope and returns its error),
+// the document is excluded and the universal fallback is never consulted. A
+// share denial (allowed=false) would otherwise be eligible to re-resolve via
+// universal batches; an error must not take that path.
+func TestGetKnowledgeBatchWithSharedAccess_APIKeyDenialDoesNotFallback(t *testing.T) {
+	db := setupKnowledgeSharedAccessDB(t)
+	kbService := &sharedAccessKBService{kbs: map[string]*types.KnowledgeBase{
+		"ukb":       {ID: "ukb", TenantID: 2, Name: types.UniversalDocsKBName, IsTemporary: true},
+		"kb-shared": {ID: "kb-shared", TenantID: 1, Name: "shared"},
+	}}
+	// A batch that WOULD grant universal access if the fallback were consulted.
+	universalRepo := &fakeUniversalDocRepoForSharedAccess{
+		batches:  map[string][]*types.UniversalDocBatch{"ud1": {{ID: "b1", TenantID: 2}}},
+		bindings: map[string][]*types.UniversalDocBinding{"b1": {{BatchID: "b1", TargetKBID: "kb-shared"}}},
+	}
+	svc := &knowledgeService{
+		repo: repository.NewKnowledgeRepository(db),
+		kbShareService: &erroringKBShareService{
+			err: errors.New("API key scope does not allow one or more knowledge bases"),
+		},
+		kbService:        kbService,
+		universalDocRepo: universalRepo,
+	}
+	seedKnowledge(t, db, &types.Knowledge{ID: "ud1", TenantID: 2, KnowledgeBaseID: "ukb"})
+
+	got, err := svc.GetKnowledgeBatchWithSharedAccess(newSharedAccessContext(), 1, []string{"ud1"})
+	require.NoError(t, err)
+	assert.Empty(t, got, "an errored permission check must exclude the doc, not fall back")
+}
+
 // universalShareLookup is the request's share service and also the hidden KB's
 // stored share service, the seam ResolveUniversalKnowledge delegates to. It
 // answers that seam's grant check and binding-target KB lookup explicitly

@@ -149,6 +149,16 @@ func (r *universalDocRepository) IsKnowledgeReferencedByBatch(
 	return count > 0, nil
 }
 
+// ListBatchesByKnowledge returns the batches a knowledge row belongs to. File
+// batches hold membership explicitly (batch_items); folder batches are implicit
+// and membership is defined by the batch ID being the FIRST path segment of the
+// row's FolderPath ("<branchID>/..."), i.e. the folder root. folderRoot is that
+// root, split by the caller. Matching is exact — a root sharing only a prefix
+// ("bdx") never matches another batch ("bd"). Because a folder batch is
+// identified by its root, orphan rows left behind by a partially failed folder
+// delete stay addressable by (and can be re-adopted into) a later folder upload
+// with the same root — never widen this to a LIKE/prefix match or that
+// invariant (and tenant isolation of stray rows) would break.
 func (r *universalDocRepository) ListBatchesByKnowledge(
 	ctx context.Context, tenantID uint64, knowledgeID, folderRoot string,
 ) ([]*types.UniversalDocBatch, error) {
