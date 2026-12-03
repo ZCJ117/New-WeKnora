@@ -1183,6 +1183,9 @@ func (h *KnowledgeHandler) ListKnowledge(c *gin.Context) {
 		secutils.SanitizeForLog(kbID),
 		result.Total,
 	)
+	if rows, ok := result.Data.([]*types.Knowledge); ok {
+		h.fillKnowledgeUploaders(ctx, rows)
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success":   true,
 		"data":      result.Data,
@@ -1190,6 +1193,40 @@ func (h *KnowledgeHandler) ListKnowledge(c *gin.Context) {
 		"page":      result.Page,
 		"page_size": result.PageSize,
 	})
+}
+
+// fillKnowledgeUploaders resolves uploader display names for one page of
+// documents. Names are best-effort: a lookup failure or a deleted user leaves
+// the field empty rather than failing the list.
+func (h *KnowledgeHandler) fillKnowledgeUploaders(ctx context.Context, rows []*types.Knowledge) {
+	if h.userSvc == nil || len(rows) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row == nil || row.UploaderID == "" || seen[row.UploaderID] {
+			continue
+		}
+		seen[row.UploaderID] = true
+		ids = append(ids, row.UploaderID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	users, err := h.userSvc.GetUsersByIDs(ctx, ids)
+	if err != nil {
+		logger.Warnf(ctx, "resolve knowledge uploaders failed: %v", err)
+		return
+	}
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		if u := users[row.UploaderID]; u != nil {
+			row.UploaderName = u.Username
+		}
+	}
 }
 
 // ListImages lists the image assets of a knowledge base for the gallery view.
