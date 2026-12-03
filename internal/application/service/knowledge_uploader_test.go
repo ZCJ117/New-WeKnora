@@ -13,6 +13,11 @@ func TestUploaderIDFromContext(t *testing.T) {
 	assert.Empty(t, uploaderIDFromContext(context.Background()))
 	ctx := context.WithValue(context.Background(), types.UserIDContextKey, "user-9")
 	assert.Equal(t, "user-9", uploaderIDFromContext(ctx))
+
+	// Synthetic principals (API-key "system-<tenant>" / embed / IM) must not be
+	// recorded as an uploader: they cannot be resolved to a display name.
+	syntheticCtx := context.WithValue(context.Background(), types.UserIDContextKey, "system-7")
+	assert.Empty(t, uploaderIDFromContext(syntheticCtx))
 }
 
 func TestCreateKnowledgeFromFile_WritesUploaderID(t *testing.T) {
