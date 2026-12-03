@@ -17,7 +17,10 @@ export default {
     emptyBatch: 'Документ ещё не готов к просмотру.',
     download: 'Скачать',
     downloadFailed: 'Не удалось скачать',
-    uploadedSkipped: 'Загружено. Пропущено дубликатов: {count}.'
+    uploadedSkipped: 'Загружено. Пропущено дубликатов: {count}.',
+    uploadedBy: 'Загрузил(а): {name}',
+    fromShared: 'Из общего пространства · {name}',
+    fromSharedSection: 'Из общих пространств',
   },
   upload: {
     uploadDocument: 'Загрузить документ',
@@ -1542,6 +1545,8 @@ export default {
     importTime: 'Время импорта',
     createTime: 'Время создания',
     createdAt: 'Создано',
+    uploadedBy: 'Загрузил(а)',
+    unknownUploader: 'Неизвестно',
     updatedAt: 'Обновлено',
     clickToViewFull: 'Нажмите для полного просмотра',
     characters: 'символов',

@@ -17,7 +17,10 @@ export default {
     emptyBatch: 'このドキュメントはまだ準備できていないため、プレビューできません。',
     download: 'ダウンロード',
     downloadFailed: 'ダウンロードに失敗しました',
-    uploadedSkipped: 'アップロードしました。重複ファイル {count} 件をスキップしました。'
+    uploadedSkipped: 'アップロードしました。重複ファイル {count} 件をスキップしました。',
+    uploadedBy: 'アップロード者：{name}',
+    fromShared: '共有スペースから · {name}',
+    fromSharedSection: '共有スペースから',
   },
   upload: {
     uploadDocument: 'ドキュメントをアップロード',
@@ -262,6 +265,8 @@ export default {
     importTime: 'インポート日時',
     createTime: '作成日時',
     createdAt: '作成',
+    uploadedBy: 'アップロード者',
+    unknownUploader: '不明',
     updatedAt: '更新',
     clickToViewFull: 'カードをクリックすると全文とチャンクを表示します',
     characters: '文字',

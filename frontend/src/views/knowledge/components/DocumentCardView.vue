@@ -36,6 +36,8 @@ interface KnowledgeCard {
   source?: string;
   created_at?: string;
   file_size?: number | string;
+  uploader_id?: string;
+  uploader_name?: string;
   channel?: string;
   lifecycle_status?: string;
   effective_lifecycle_status?: string;
@@ -677,6 +679,9 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
             </span>
             <span v-if="formatFileSize((hoveredCardItem as any).file_size)" class="card-popover-size">
               {{ formatFileSize((hoveredCardItem as any).file_size) }}
+            </span>
+            <span v-if="(hoveredCardItem as any).uploader_name" class="card-popover-uploader">
+              {{ $t('knowledgeBase.uploadedBy') }}：{{ (hoveredCardItem as any).uploader_name }}
             </span>
           </div>
         </template>

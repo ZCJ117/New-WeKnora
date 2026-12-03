@@ -30,6 +30,7 @@ interface KnowledgeItem {
   summary_status?: string;
   updated_at?: string;
   source?: string;
+  uploader_name?: string;
   description?: string;
   channel?: string;
   isMore?: boolean;
@@ -353,6 +354,10 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
               <template v-if="formatFileSize(item.file_size)">
                 <span class="meta-sep" aria-hidden="true">·</span>
                 <span>{{ formatFileSize(item.file_size) }}</span>
+              </template>
+              <template v-if="item.uploader_name">
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span :title="item.uploader_name">{{ t('knowledgeBase.uploadedBy') }}：{{ item.uploader_name }}</span>
               </template>
               <span class="meta-sep" aria-hidden="true">·</span>
               <span :title="t('knowledgeBase.columnUpdatedAt')">{{ formatTime(item.updated_at) }}</span>

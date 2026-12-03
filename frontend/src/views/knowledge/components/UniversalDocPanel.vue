@@ -31,8 +31,13 @@
         {{ $t('universalDocs.empty') }}
       </div>
       <div v-else class="kb-card-wrap">
-        <div v-for="b in batches" :key="b.id" class="kb-card universal-card" role="link" tabindex="0"
-          @click="openBatch(b)" @keydown.enter.self.prevent="openBatch(b)" @keydown.space.self.prevent="openBatch(b)">
+        <template v-for="(b, index) in visibleBatches.display" :key="b.id">
+          <div v-if="index === visibleBatches.own.length && visibleBatches.shared.length > 0"
+            class="universal-doc-section-title">
+            {{ $t('universalDocs.fromSharedSection') }}
+          </div>
+          <div class="kb-card universal-card" role="link" tabindex="0"
+            @click="openBatch(b)" @keydown.enter.self.prevent="openBatch(b)" @keydown.space.self.prevent="openBatch(b)">
           <div class="card-header">
             <span class="universal-card-avatar" :class="`is-${b.batch_kind}`">
               <t-icon :name="b.batch_kind === 'folder' ? 'folder' : 'file'" size="16px" />
@@ -52,14 +57,16 @@
                     <t-icon class="menu-icon" name="download" />
                     <span>{{ $t('universalDocs.download') }}</span>
                   </div>
-                  <div class="popup-menu-item" @click.stop="openBind(b)">
-                    <t-icon class="menu-icon" name="link" />
-                    <span>{{ $t('universalDocs.effectiveKBs') }}</span>
-                  </div>
-                  <div class="popup-menu-item delete" @click.stop="remove(b)">
-                    <t-icon class="menu-icon" name="delete" />
-                    <span>{{ $t('universalDocs.delete') }}</span>
-                  </div>
+                  <template v-if="canManageUniversalBatch(b)">
+                    <div class="popup-menu-item" @click.stop="openBind(b)">
+                      <t-icon class="menu-icon" name="link" />
+                      <span>{{ $t('universalDocs.effectiveKBs') }}</span>
+                    </div>
+                    <div class="popup-menu-item delete" @click.stop="remove(b)">
+                      <t-icon class="menu-icon" name="delete" />
+                      <span>{{ $t('universalDocs.delete') }}</span>
+                    </div>
+                  </template>
                 </div>
               </template>
             </t-popup>
@@ -70,6 +77,16 @@
               {{ $t('universalDocs.docCount', { count: b.document_count }) }}
               <template v-if="b.bound_kb_ids.length === 0">· {{ $t('universalDocs.unbound') }}</template>
             </div>
+          </div>
+
+          <div v-if="b.from_shared || b.creator_name" class="universal-card-people">
+            <span v-if="b.from_shared" class="universal-shared-badge">
+              <t-icon name="share" size="12px" />
+              {{ $t('universalDocs.fromShared', { name: b.owner_tenant_name || '' }) }}
+            </span>
+            <span v-if="b.creator_name" class="universal-uploader">
+              {{ $t('universalDocs.uploadedBy', { name: b.creator_name }) }}
+            </span>
           </div>
 
           <div class="card-bottom">
@@ -90,7 +107,8 @@
               </div>
             </div>
           </div>
-        </div>
+          </div>
+        </template>
       </div>
     </template>
 
@@ -115,6 +133,9 @@
 
           <div class="card-content">
             <div class="card-description" :title="doc.relative_path">{{ doc.relative_path }}</div>
+            <div v-if="doc.uploader_name" class="universal-uploader">
+              {{ $t('universalDocs.uploadedBy', { name: doc.uploader_name }) }}
+            </div>
           </div>
 
           <div class="card-bottom">
@@ -150,7 +171,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import KbUploadSourceDropdown from './KbUploadSourceDropdown.vue'
@@ -158,6 +179,7 @@ import UniversalDocBindDialog from './UniversalDocBindDialog.vue'
 import DocContent from '@/components/doc-content.vue'
 import useKnowledgeBase from '@/hooks/useKnowledgeBase'
 import { describeUploadSelection } from './universalDocUpload'
+import { canManageUniversalBatch, splitUniversalBatches } from './universalDocVisibility'
 import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
 import { formatFileSize, getFileIcon } from '@/utils/files'
 import { downKnowledgeDetails } from '@/api/knowledge-base'
@@ -178,6 +200,7 @@ const confirmDelete = useConfirmDelete()
 const { details, getCardDetails, getfDetails } = useKnowledgeBase()
 
 const batches = ref<UniversalDocBatchView[]>([])
+const visibleBatches = computed(() => splitUniversalBatches(batches.value))
 const loading = ref(false)
 const openMenuId = ref('')
 
@@ -448,6 +471,26 @@ reload()
 
 .universal-doc-loading { padding: 48px 0; display: flex; justify-content: center; }
 .universal-doc-empty { text-align: center; color: var(--td-text-color-placeholder); padding: 48px 0; }
+
+.universal-doc-section-title {
+  grid-column: 1 / -1;
+  margin: 8px 0 -4px;
+  font-size: var(--app-text-base);
+  font-weight: 600;
+  color: var(--td-text-color-secondary);
+}
+
+.universal-card-people { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+
+.universal-shared-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--app-text-sm);
+  color: var(--td-brand-color);
+}
+
+.universal-uploader { font-size: var(--app-text-sm); color: var(--td-text-color-placeholder); }
 
 .feature-badge .is-spinning { animation: universal-doc-spin 1s linear infinite; }
 

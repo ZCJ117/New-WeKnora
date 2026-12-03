@@ -18,6 +18,9 @@ export default {
     download: 'Download',
     downloadFailed: 'Download failed',
     uploadedSkipped: 'Uploaded. {count} duplicate files were skipped.',
+    uploadedBy: 'Uploaded by {name}',
+    fromShared: 'From shared space · {name}',
+    fromSharedSection: 'From shared spaces',
   },
   upload: {
     uploadDocument: 'Upload Document',
@@ -262,6 +265,8 @@ export default {
     importTime: 'Import Time',
     createTime: 'Create Time',
     createdAt: 'Created',
+    uploadedBy: 'Uploaded by',
+    unknownUploader: 'Unknown',
     updatedAt: 'Updated',
     clickToViewFull: 'Click card to view full text and chunks',
     characters: 'chars',

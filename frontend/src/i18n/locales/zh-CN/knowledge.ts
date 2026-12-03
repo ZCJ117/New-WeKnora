@@ -18,6 +18,9 @@ export default {
     download: '下载',
     downloadFailed: '下载失败',
     uploadedSkipped: '上传成功，已跳过 {count} 个重复文件',
+    uploadedBy: '上传者：{name}',
+    fromShared: '来自共享空间 · {name}',
+    fromSharedSection: '来自共享空间',
   },
   upload: {
     uploadDocument: '上传文档',
@@ -1542,6 +1545,8 @@ export default {
     importTime: '导入时间',
     createTime: '创建时间',
     createdAt: '创建',
+    uploadedBy: '上传者',
+    unknownUploader: '未知',
     updatedAt: '更新',
     clickToViewFull: '点击卡片查看全文与分段',
     characters: '字符',

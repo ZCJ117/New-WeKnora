@@ -17,7 +17,10 @@ export default {
     emptyBatch: '該文件尚未就緒，暫時無法預覽。',
     download: '下載',
     downloadFailed: '下載失敗',
-    uploadedSkipped: '上傳成功，已略過 {count} 個重複檔案'
+    uploadedSkipped: '上傳成功，已略過 {count} 個重複檔案',
+    uploadedBy: '上傳者：{name}',
+    fromShared: '來自共享空間 · {name}',
+    fromSharedSection: '來自共享空間',
   },
   upload: {
     uploadDocument: '上傳文件',
@@ -1542,6 +1545,8 @@ export default {
     importTime: '匯入時間',
     createTime: '建立時間',
     createdAt: '建立',
+    uploadedBy: '上傳者',
+    unknownUploader: '未知',
     updatedAt: '更新',
     clickToViewFull: '點擊卡片查看全文與分段',
     characters: '字符',

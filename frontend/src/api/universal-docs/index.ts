@@ -11,6 +11,13 @@ export interface UniversalDocBatchView {
   // Explicit members of a file batch, so the download action needs no extra
   // round trip. Folder batches resolve membership by prefix and omit this.
   document_ids?: string[]
+  creator_id?: string
+  creator_name?: string
+  owner_tenant_id?: number
+  owner_tenant_name?: string
+  // True when another workspace published this batch through a shared KB;
+  // such batches are read-only in the panel.
+  from_shared?: boolean
 }
 
 // One document inside a batch. The fields mirror the knowledge columns the
@@ -27,6 +34,8 @@ export interface UniversalDocDocumentView {
   relative_path: string
   created_at: string
   updated_at: string
+  uploader_id?: string
+  uploader_name?: string
 }
 
 export function listUniversalBatches() {

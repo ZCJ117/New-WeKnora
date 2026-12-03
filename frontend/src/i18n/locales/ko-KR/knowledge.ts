@@ -17,7 +17,10 @@ export default {
     emptyBatch: '이 문서는 아직 준비되지 않아 미리 볼 수 없습니다.',
     download: '다운로드',
     downloadFailed: '다운로드 실패',
-    uploadedSkipped: '업로드되었습니다. 중복 파일 {count}개를 건너뛰었습니다.'
+    uploadedSkipped: '업로드되었습니다. 중복 파일 {count}개를 건너뛰었습니다.',
+    uploadedBy: '업로드한 사용자: {name}',
+    fromShared: '공유 공간에서 · {name}',
+    fromSharedSection: '공유 공간에서',
   },
   upload: {
     uploadDocument: '문서 업로드',
@@ -1542,6 +1545,8 @@ export default {
     importTime: '가져온 시간',
     createTime: '생성 시간',
     createdAt: '생성일시',
+    uploadedBy: '업로드한 사용자',
+    unknownUploader: '알 수 없음',
     updatedAt: '수정일시',
     clickToViewFull: '전체 텍스트와 세그먼트를 보려면 카드를 클릭하세요.',
     characters: '자',
