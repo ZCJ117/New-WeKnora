@@ -234,3 +234,55 @@ func TestPluginFilterTopKWithoutParentSlotAggregationKeepsChildren(t *testing.T)
 	require.Nil(t, err)
 	assert.Equal(t, []string{"c1", "c2"}, searchResultIDs(chatManage.MergeResult))
 }
+
+func quotaResult(id, kbID string, score float64) *types.SearchResult {
+	return &types.SearchResult{ID: id, KnowledgeID: kbID, Score: score}
+}
+
+func TestDocumentQuotaCap(t *testing.T) {
+	twoDocs := []*types.SearchResult{quotaResult("a1", "a", 1), quotaResult("b1", "b", 1)}
+	if got := documentQuotaCap(twoDocs, 30, 0); got != 15 {
+		t.Fatalf("auto cap = %d, want 15", got)
+	}
+	if got := documentQuotaCap(twoDocs, 3, 0); got != 4 {
+		t.Fatalf("small topK cap = %d, want 4", got)
+	}
+	if got := documentQuotaCap(twoDocs, 30, 2); got != 2 {
+		t.Fatalf("fixed cap = %d, want 2", got)
+	}
+	oneDoc := []*types.SearchResult{quotaResult("a1", "a", 1), quotaResult("a2", "a", 1)}
+	if got := documentQuotaCap(oneDoc, 30, 0); got != 0 {
+		t.Fatalf("single-doc cap = %d, want 0 (no limit)", got)
+	}
+}
+
+func TestApplyDocumentQuotaKeepsDocumentSlots(t *testing.T) {
+	results := []*types.SearchResult{
+		quotaResult("a1", "a", 1.0),
+		quotaResult("b1", "b", 0.9),
+		quotaResult("a2", "a", 0.8),
+		quotaResult("b2", "b", 0.7),
+		quotaResult("a3", "a", 0.6),
+	}
+	got := applyDocumentQuota(results, 2)
+	want := []string{"a1", "b1", "a2", "b2", "a3"}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d", len(got), len(want))
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i].ID, id)
+		}
+	}
+}
+
+func TestApplyDocumentQuotaNoCapLeavesOrder(t *testing.T) {
+	results := []*types.SearchResult{
+		quotaResult("a1", "a", 1.0),
+		quotaResult("a2", "a", 0.9),
+	}
+	got := applyDocumentQuota(results, 0)
+	if got[0].ID != "a1" || got[1].ID != "a2" {
+		t.Fatalf("order changed: %v", []string{got[0].ID, got[1].ID})
+	}
+}

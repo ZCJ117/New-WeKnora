@@ -171,6 +171,7 @@ type ConversationConfig struct {
 	EnableRewrite            bool           `yaml:"enable_rewrite"                   json:"enable_rewrite"`
 	EnableQueryExpansion     bool           `yaml:"enable_query_expansion"           json:"enable_query_expansion"`
 	EnableQueryDecomposition bool           `yaml:"enable_query_decomposition"       json:"enable_query_decomposition"`
+	ContextMaxPerDocument    int            `yaml:"context_max_per_document"         json:"context_max_per_document"`
 	EnableRerank             bool           `yaml:"enable_rerank"                    json:"enable_rerank"`
 	Summary                  *SummaryConfig `yaml:"summary"                          json:"summary"`
 

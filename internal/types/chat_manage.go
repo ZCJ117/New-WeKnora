@@ -61,6 +61,7 @@ type PipelineRequest struct {
 	EnableRewrite            bool   `json:"enable_rewrite"`
 	EnableQueryExpansion     bool   `json:"enable_query_expansion"`
 	EnableQueryDecomposition bool   `json:"-"`
+	ContextMaxPerDocument    int    `json:"-"`
 	RewritePromptSystem      string `json:"rewrite_prompt_system"`
 	RewritePromptUser        string `json:"rewrite_prompt_user"`
 	// QueryUnderstandModelID, when set, overrides the chat model used for
@@ -361,6 +362,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			EnableRewrite:            c.EnableRewrite,
 			EnableQueryExpansion:     c.EnableQueryExpansion,
 			EnableQueryDecomposition: c.EnableQueryDecomposition,
+			ContextMaxPerDocument:    c.ContextMaxPerDocument,
 			RewritePromptSystem:      c.RewritePromptSystem,
 			RewritePromptUser:        c.RewritePromptUser,
 			QueryUnderstandModelID:   c.QueryUnderstandModelID,

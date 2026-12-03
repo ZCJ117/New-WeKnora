@@ -53,6 +53,13 @@ func (p *PluginFilterTopK) OnEvent(ctx context.Context,
 			}
 		}
 		sortSearchResultsDeterministically(searchResult)
+		if cap := documentQuotaCap(searchResult, topK, chatManage.ContextMaxPerDocument); cap > 0 {
+			pipelineInfo(ctx, "FilterTopK", "document_quota", map[string]interface{}{
+				"per_document_cap": cap,
+				"result_count":     len(searchResult),
+			})
+			searchResult = applyDocumentQuota(searchResult, cap)
+		}
 		if topK > 0 && len(searchResult) > topK {
 			// Results the rerank stage kept outside its top-k (pictorial
 			// images a text reranker could not judge) ride along.
@@ -87,6 +94,60 @@ func (p *PluginFilterTopK) OnEvent(ctx context.Context,
 		"search_cnt": len(chatManage.SearchResult),
 	})
 	return next()
+}
+
+// documentQuotaCap returns the per-document slot cap. A single-document
+// candidate set is never capped: a one-PDF knowledge base must keep its full
+// recall. With two or more documents the cap is max(4, ceil(topK/D)) so every
+// document keeps a fair share; fixedCap overrides the formula when positive.
+// A non-positive return means "no cap".
+func documentQuotaCap(results []*types.SearchResult, topK, fixedCap int) int {
+	if fixedCap > 0 {
+		return fixedCap
+	}
+	if topK <= 0 {
+		return 0
+	}
+	docs := make(map[string]struct{}, len(results))
+	for _, r := range results {
+		if r != nil {
+			docs[r.KnowledgeID] = struct{}{}
+		}
+	}
+	docCount := len(docs)
+	if docCount < 2 {
+		return 0
+	}
+	cap := (topK + docCount - 1) / docCount
+	if cap < 4 {
+		cap = 4
+	}
+	return cap
+}
+
+// applyDocumentQuota keeps at most cap results per knowledge ID in the first
+// pass, then appends the overflow in the original order. It never drops rows:
+// FILTER_TOP_K still performs the only cut, so the truncation accounting stays
+// in one place and a later stage can still see the ranked overflow.
+func applyDocumentQuota(results []*types.SearchResult, cap int) []*types.SearchResult {
+	if cap <= 0 || len(results) == 0 {
+		return results
+	}
+	primary := make([]*types.SearchResult, 0, len(results))
+	overflow := make([]*types.SearchResult, 0, len(results))
+	counts := make(map[string]int, len(results))
+	for _, r := range results {
+		if r == nil {
+			continue
+		}
+		if counts[r.KnowledgeID] < cap {
+			primary = append(primary, r)
+			counts[r.KnowledgeID]++
+			continue
+		}
+		overflow = append(overflow, r)
+	}
+	return append(primary, overflow...)
 }
 
 // sortSearchResultsDeterministically restores the global relevance order after

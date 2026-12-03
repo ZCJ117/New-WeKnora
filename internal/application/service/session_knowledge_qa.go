@@ -149,6 +149,7 @@ func (s *sessionService) KnowledgeQA(
 			EnableRewrite:            s.cfg.Conversation.EnableRewrite,
 			EnableQueryExpansion:     s.cfg.Conversation.EnableQueryExpansion,
 			EnableQueryDecomposition: s.cfg.Conversation.EnableQueryDecomposition,
+			ContextMaxPerDocument:    s.cfg.Conversation.ContextMaxPerDocument,
 			RewritePromptSystem:      s.cfg.Conversation.RewritePromptSystem,
 			RewritePromptUser:        s.cfg.Conversation.RewritePromptUser,
 			WebSearchEnabled:         webSearchEnabled,
