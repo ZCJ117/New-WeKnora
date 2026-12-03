@@ -29,7 +29,8 @@ conversation:
     max_input_chars: 8192
     repeat_penalty: 1.0
     temperature: 0.3
-    max_completion_tokens: 1024
+    # 原值 1024 对推理模型（deepseek-flash）不够：推理过程耗尽预算导致正文为空。
+    max_completion_tokens: 16384
     no_match_prefix: |-
       <think>
       </think>
