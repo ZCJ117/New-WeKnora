@@ -160,18 +160,19 @@ type VectorDatabaseConfig struct {
 
 // ConversationConfig 对话服务配置
 type ConversationConfig struct {
-	MaxRounds            int            `yaml:"max_rounds"                       json:"max_rounds"`
-	KeywordThreshold     float64        `yaml:"keyword_threshold"                json:"keyword_threshold"`
-	EmbeddingTopK        int            `yaml:"embedding_top_k"                  json:"embedding_top_k"`
-	VectorThreshold      float64        `yaml:"vector_threshold"                 json:"vector_threshold"`
-	RerankTopK           int            `yaml:"rerank_top_k"                     json:"rerank_top_k"`
-	RerankThreshold      float64        `yaml:"rerank_threshold"                 json:"rerank_threshold"`
-	FallbackStrategy     string         `yaml:"fallback_strategy"                json:"fallback_strategy"`
-	FallbackResponse     string         `yaml:"fallback_response"                json:"fallback_response"`
-	EnableRewrite        bool           `yaml:"enable_rewrite"                   json:"enable_rewrite"`
-	EnableQueryExpansion bool           `yaml:"enable_query_expansion"           json:"enable_query_expansion"`
-	EnableRerank         bool           `yaml:"enable_rerank"                    json:"enable_rerank"`
-	Summary              *SummaryConfig `yaml:"summary"                          json:"summary"`
+	MaxRounds                int            `yaml:"max_rounds"                       json:"max_rounds"`
+	KeywordThreshold         float64        `yaml:"keyword_threshold"                json:"keyword_threshold"`
+	EmbeddingTopK            int            `yaml:"embedding_top_k"                  json:"embedding_top_k"`
+	VectorThreshold          float64        `yaml:"vector_threshold"                 json:"vector_threshold"`
+	RerankTopK               int            `yaml:"rerank_top_k"                     json:"rerank_top_k"`
+	RerankThreshold          float64        `yaml:"rerank_threshold"                 json:"rerank_threshold"`
+	FallbackStrategy         string         `yaml:"fallback_strategy"                json:"fallback_strategy"`
+	FallbackResponse         string         `yaml:"fallback_response"                json:"fallback_response"`
+	EnableRewrite            bool           `yaml:"enable_rewrite"                   json:"enable_rewrite"`
+	EnableQueryExpansion     bool           `yaml:"enable_query_expansion"           json:"enable_query_expansion"`
+	EnableQueryDecomposition bool           `yaml:"enable_query_decomposition"       json:"enable_query_decomposition"`
+	EnableRerank             bool           `yaml:"enable_rerank"                    json:"enable_rerank"`
+	Summary                  *SummaryConfig `yaml:"summary"                          json:"summary"`
 
 	// Prompt template ID fields — resolved to text by backfillConversationDefaults
 	FallbackPromptID             string `yaml:"fallback_prompt_id"                json:"fallback_prompt_id"`

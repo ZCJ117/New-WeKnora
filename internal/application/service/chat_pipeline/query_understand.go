@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -29,6 +30,7 @@ type queryUnderstandOutput struct {
 	RewriteQuery     string            `json:"rewrite_query"`
 	Intent           types.QueryIntent `json:"intent"`
 	ImageDescription string            `json:"image_description"`
+	SubQueries       []string          `json:"sub_queries"`
 }
 
 // NewPluginQueryUnderstand creates a new query-understanding plugin instance
@@ -402,6 +404,11 @@ func (p *PluginQueryUnderstand) parseOutput(chatManage *types.ChatManage, raw st
 		}
 		chatManage.Intent = output.Intent
 		chatManage.ImageDescription = strings.TrimSpace(output.ImageDescription)
+		subs := output.SubQueries
+		if !chatManage.EnableQueryDecomposition {
+			subs = nil
+		}
+		chatManage.SubQueries = subs
 		return
 	}
 
@@ -484,6 +491,9 @@ func parseStructuredQueryOutputJSON(content string) (queryUnderstandOutput, bool
 
 	out.Intent = types.NormalizeQueryIntent(firstStringField(obj, "intent"))
 
+	out.SubQueries = normalizeSubQueries(firstStringSliceField(obj,
+		"sub_queries", "subqueries", "sub_questions"))
+
 	desc := strings.TrimSpace(firstStringField(obj,
 		"image_description", "image_desc", "image_text", "image_ocr_text", "description"))
 	ocr := strings.TrimSpace(firstStringField(obj,
@@ -509,6 +519,49 @@ func firstStringField(obj map[string]json.RawMessage, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// firstStringSliceField accepts a JSON string array or a single string; other
+// shapes are ignored so an old-style rewrite reply still parses.
+func firstStringSliceField(obj map[string]json.RawMessage, keys ...string) []string {
+	for _, key := range keys {
+		raw, ok := obj[key]
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		var list []string
+		if err := json.Unmarshal(raw, &list); err == nil {
+			return list
+		}
+		var single string
+		if err := json.Unmarshal(raw, &single); err == nil {
+			return []string{single}
+		}
+	}
+	return nil
+}
+
+// normalizeSubQueries trims, drops empties/duplicates, and caps at three so a
+// chatty model cannot fan out retrieval without bound.
+func normalizeSubQueries(raw []string) []string {
+	out := make([]string, 0, 3)
+	seen := make(map[string]struct{})
+	for _, q := range raw {
+		q = strings.TrimSpace(q)
+		if utf8.RuneCountInString(q) < 2 {
+			continue
+		}
+		key := strings.ToLower(q)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, q)
+		if len(out) == 3 {
+			break
+		}
+	}
+	return out
 }
 
 func mergeImageDescAndOCR(desc, ocr string) (string, bool) {

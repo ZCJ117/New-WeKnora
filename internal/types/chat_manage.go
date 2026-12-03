@@ -58,10 +58,11 @@ type PipelineRequest struct {
 	CitationEnabled *bool `json:"citation_enabled,omitempty"`
 
 	// Rewrite parameters
-	EnableRewrite        bool   `json:"enable_rewrite"`
-	EnableQueryExpansion bool   `json:"enable_query_expansion"`
-	RewritePromptSystem  string `json:"rewrite_prompt_system"`
-	RewritePromptUser    string `json:"rewrite_prompt_user"`
+	EnableRewrite            bool   `json:"enable_rewrite"`
+	EnableQueryExpansion     bool   `json:"enable_query_expansion"`
+	EnableQueryDecomposition bool   `json:"-"`
+	RewritePromptSystem      string `json:"rewrite_prompt_system"`
+	RewritePromptUser        string `json:"rewrite_prompt_user"`
 	// QueryUnderstandModelID, when set, overrides the chat model used for
 	// the query-understanding (rewrite + intent classification) stage only.
 	// Empty means fall back to ChatModelID.
@@ -199,6 +200,7 @@ func (c *ChatManage) RecordRetrievalCut(stage string, candidates int) {
 // as the pipeline progresses.
 type PipelineState struct {
 	RewriteQuery string      `json:"rewrite_query,omitempty"`
+	SubQueries   []string    `json:"-"`
 	Intent       QueryIntent `json:"intent,omitempty"`
 	History      []*History  `json:"history,omitempty"`
 	// HistoryLoaded records that History was fetched this turn, so an empty
@@ -358,6 +360,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			CitationEnabled:          c.CitationEnabled,
 			EnableRewrite:            c.EnableRewrite,
 			EnableQueryExpansion:     c.EnableQueryExpansion,
+			EnableQueryDecomposition: c.EnableQueryDecomposition,
 			RewritePromptSystem:      c.RewritePromptSystem,
 			RewritePromptUser:        c.RewritePromptUser,
 			QueryUnderstandModelID:   c.QueryUnderstandModelID,
@@ -380,6 +383,7 @@ func (c *ChatManage) Clone() *ChatManage {
 		},
 		PipelineState: PipelineState{
 			RewriteQuery:         c.RewriteQuery,
+			SubQueries:           append([]string(nil), c.SubQueries...),
 			Intent:               c.Intent,
 			ImageDescription:     c.ImageDescription,
 			QuotedContext:        c.QuotedContext,
