@@ -101,6 +101,18 @@ func (p *PluginSearch) OnEvent(ctx context.Context,
 		defer wg.Done()
 		kbResults, err := p.searchByTargets(ctx, chatManage)
 		kbSearchErr = err
+		if err == nil {
+			if sets := p.searchSubQueries(ctx, chatManage); len(sets) > 0 {
+				lists := make([][]*types.SearchResult, 0, len(sets)+1)
+				lists = append(lists, kbResults)
+				lists = append(lists, sets...)
+				kbResults = fuseSubQueryResults(lists...)
+				pipelineInfo(ctx, "Search", "subquery_fusion", map[string]interface{}{
+					"sub_query_lists": len(sets),
+					"result_count":    len(kbResults),
+				})
+			}
+		}
 		if len(kbResults) > 0 {
 			mu.Lock()
 			allResults = append(allResults, kbResults...)
@@ -774,4 +786,105 @@ func (p *PluginSearch) searchWebIfEnabled(ctx context.Context, chatManage *types
 		"hit_count": len(res),
 	})
 	return res
+}
+
+// subQueryRRFK is the RRF constant for fusing the main query with its
+// sub-query searches. The same value as the hybrid retriever keeps the two
+// fusion stages on one scale; each list gets equal weight.
+const subQueryRRFK = 60
+
+// fuseSubQueryResults merges ranked result lists with reciprocal rank fusion.
+// A result found by several queries rises to the top; the fused score is
+// normalized to [0, 1] so downstream thresholds keep their meaning. Rows are
+// copied, so the caller's results are not mutated.
+func fuseSubQueryResults(lists ...[]*types.SearchResult) []*types.SearchResult {
+	scores := make(map[string]float64)
+	rows := make(map[string]*types.SearchResult)
+	order := make([]string, 0)
+
+	for _, list := range lists {
+		seen := make(map[string]struct{}, len(list))
+		rank := 0
+		for _, r := range list {
+			if r == nil {
+				continue
+			}
+			if _, dup := seen[r.ID]; dup {
+				continue
+			}
+			seen[r.ID] = struct{}{}
+			if _, ok := rows[r.ID]; !ok {
+				rows[r.ID] = r
+				order = append(order, r.ID)
+			}
+			scores[r.ID] += 1.0 / float64(subQueryRRFK+rank+1)
+			rank++
+		}
+	}
+
+	maxScore := 0.0
+	for _, score := range scores {
+		if score > maxScore {
+			maxScore = score
+		}
+	}
+	out := make([]*types.SearchResult, 0, len(order))
+	for _, id := range order {
+		c := *rows[id]
+		if maxScore > 0 {
+			c.Score = scores[id] / maxScore
+		}
+		out = append(out, &c)
+	}
+	sortSearchResultsDeterministically(out)
+	return out
+}
+
+// searchSubQueries runs the full hybrid retrieval once per sub-query. Image
+// queries are skipped: a text sub-query cannot stand in for the image vector
+// space. Per-query failures degrade to the main query only.
+func (p *PluginSearch) searchSubQueries(
+	ctx context.Context, chatManage *types.ChatManage,
+) [][]*types.SearchResult {
+	if !chatManage.EnableQueryDecomposition || len(chatManage.SubQueries) == 0 ||
+		len(chatManage.QueryImage) > 0 {
+		return nil
+	}
+	mainQuery := strings.ToLower(strings.TrimSpace(chatManage.RewriteQuery))
+	subQueries := make([]string, 0, len(chatManage.SubQueries))
+	for _, sub := range chatManage.SubQueries {
+		sub = strings.TrimSpace(sub)
+		if sub == "" || strings.ToLower(sub) == mainQuery {
+			continue
+		}
+		subQueries = append(subQueries, sub)
+	}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	sets := make([][]*types.SearchResult, 0, len(subQueries))
+	for _, sub := range subQueries {
+		wg.Add(1)
+		go func(sub string) {
+			defer wg.Done()
+			subCM := chatManage.Clone()
+			subCM.RewriteQuery = sub
+			subCM.SubQueries = nil
+			results, err := p.searchByTargets(ctx, subCM)
+			if err != nil {
+				pipelineWarn(ctx, "Search", "subquery_failed", map[string]interface{}{
+					"sub_query": sub,
+					"error":     err.Error(),
+				})
+				return
+			}
+			if len(results) > 0 {
+				mu.Lock()
+				sets = append(sets, results)
+				mu.Unlock()
+			}
+		}(sub)
+	}
+	wg.Wait()
+	return sets
 }
