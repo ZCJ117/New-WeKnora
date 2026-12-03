@@ -40,6 +40,11 @@ type UniversalDocRepository interface {
 	// folder prefix (folder batch). Rows with no reference are orphans left
 	// behind by an interrupted upload and may be adopted by a retry.
 	IsKnowledgeReferencedByBatch(ctx context.Context, tenantID uint64, knowledgeID, folderRoot string) (bool, error)
+
+	// ListBatchesByKnowledge returns the batches that contain a document: file
+	// batches through their item rows, folder batches when the document's
+	// folder root equals the batch ID.
+	ListBatchesByKnowledge(ctx context.Context, tenantID uint64, knowledgeID, folderRoot string) ([]*types.UniversalDocBatch, error)
 }
 
 // UniversalDocService manages universal-document batches and their bindings.

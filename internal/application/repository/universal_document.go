@@ -149,6 +149,26 @@ func (r *universalDocRepository) IsKnowledgeReferencedByBatch(
 	return count > 0, nil
 }
 
+func (r *universalDocRepository) ListBatchesByKnowledge(
+	ctx context.Context, tenantID uint64, knowledgeID, folderRoot string,
+) ([]*types.UniversalDocBatch, error) {
+	itemBatch := r.db.Model(&types.UniversalDocBatchItem{}).
+		Select("batch_id").
+		Where("tenant_id = ? AND knowledge_id = ?", tenantID, knowledgeID)
+	query := r.db.WithContext(ctx).Model(&types.UniversalDocBatch{}).
+		Where("tenant_id = ?", tenantID)
+	if folderRoot == "" {
+		query = query.Where("id IN (?)", itemBatch)
+	} else {
+		query = query.Where("(id IN (?) OR id = ?)", itemBatch, folderRoot)
+	}
+	var bs []*types.UniversalDocBatch
+	if err := query.Find(&bs).Error; err != nil {
+		return nil, err
+	}
+	return bs, nil
+}
+
 func (r *universalDocRepository) ListKnowledgeIDsByFolderPrefix(ctx context.Context, tenantID uint64, kbID string, folderPrefix string) ([]string, error) {
 	if folderPrefix == "" {
 		return nil, nil
