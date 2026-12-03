@@ -596,56 +596,97 @@ func (s *universalDocService) GetBatch(ctx context.Context, tenantID uint64, bat
 	return batch, nil
 }
 
-func (s *universalDocService) ResolveBoundKnowledgeIDs(ctx context.Context, tenantID uint64, targetKBIDs []string) (*types.UniversalDocResolve, error) {
-	empty := &types.UniversalDocResolve{ByTargetKB: map[string][]string{}}
+// ResolveBoundKnowledgeIDs groups bound universal documents by their source
+// tenant. Each tenant's vectors live in that tenant's hidden KB, so callers
+// must emit one search target per tenant instead of one merged target.
+func (s *universalDocService) ResolveBoundKnowledgeIDs(
+	ctx context.Context, targetKBIDs []string,
+) (*types.UniversalDocResolve, error) {
+	out := &types.UniversalDocResolve{ByTenant: map[uint64]*types.UniversalDocTenantResolve{}}
 	if len(targetKBIDs) == 0 {
-		return empty, nil
+		return out, nil
 	}
-	bindings, err := s.repo.ListBindingsByTargetKBs(ctx, tenantID, targetKBIDs)
+	bindings, err := s.repo.ListBindingsByTargetKBsAllTenants(ctx, targetKBIDs)
 	if err != nil {
 		return nil, err
 	}
 	if len(bindings) == 0 {
-		return empty, nil
+		return out, nil
 	}
-	kb := s.findUniversalDocsKB(ctx, tenantID)
-	if kb == nil {
-		// No universal KB means nothing was ever uploaded; nothing to resolve.
-		return empty, nil
+
+	type batchRef struct {
+		tenantID    uint64
+		targetKBIDs []string
 	}
-	batchCache := make(map[string]*types.UniversalDocBatch)
-	out := map[string][]string{}
+	byBatch := map[string]*batchRef{}
+	order := make([]string, 0, len(bindings))
 	for _, bd := range bindings {
-		batch := batchCache[bd.BatchID]
-		if batch == nil {
-			b, gerr := s.repo.GetBatchByIDAndTenant(ctx, bd.BatchID, tenantID)
-			if gerr != nil {
-				continue
-			}
-			batch = b
-			batchCache[bd.BatchID] = b
+		ref := byBatch[bd.BatchID]
+		if ref == nil {
+			ref = &batchRef{tenantID: bd.TenantID}
+			byBatch[bd.BatchID] = ref
+			order = append(order, bd.BatchID)
 		}
-		var ids []string
-		if batch.BatchKind == types.UniversalDocBatchKindFolder {
-			ids, err = s.repo.ListKnowledgeIDsByFolderPrefix(ctx, tenantID, kb.ID, batch.FolderPath)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			items, ierr := s.repo.ListBatchItems(ctx, bd.BatchID)
-			if ierr != nil {
-				return nil, ierr
-			}
-			for _, it := range items {
-				ids = append(ids, it.KnowledgeID)
-			}
+		ref.targetKBIDs = append(ref.targetKBIDs, bd.TargetKBID)
+	}
+
+	hiddenCache := map[uint64]*types.KnowledgeBase{}
+	for _, batchID := range order {
+		ref := byBatch[batchID]
+		hiddenKB, cached := hiddenCache[ref.tenantID]
+		if !cached {
+			hiddenKB = s.findUniversalDocsKB(ctx, ref.tenantID)
+			hiddenCache[ref.tenantID] = hiddenKB
 		}
-		if len(ids) > 0 {
-			out[bd.TargetKBID] = append(out[bd.TargetKBID], ids...)
+		if hiddenKB == nil {
+			continue
+		}
+		batch, err := s.repo.GetBatchByID(ctx, batchID)
+		if err != nil || batch.TenantID != ref.tenantID {
+			continue
+		}
+		docIDs, err := s.resolveBatchDocIDs(ctx, batch, hiddenKB.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(docIDs) == 0 {
+			continue
+		}
+		resolved := out.ByTenant[ref.tenantID]
+		if resolved == nil {
+			resolved = &types.UniversalDocTenantResolve{
+				UniversalKBID: hiddenKB.ID,
+				ByTargetKB:    map[string][]string{},
+			}
+			out.ByTenant[ref.tenantID] = resolved
+		}
+		for _, targetKBID := range ref.targetKBIDs {
+			resolved.ByTargetKB[targetKBID] = append(resolved.ByTargetKB[targetKBID], docIDs...)
 		}
 	}
-	for kbID, ids := range out {
-		out[kbID] = uniqueNonEmptyStrings(ids)
+	for _, resolved := range out.ByTenant {
+		for kbID, ids := range resolved.ByTargetKB {
+			resolved.ByTargetKB[kbID] = uniqueNonEmptyStrings(ids)
+		}
 	}
-	return &types.UniversalDocResolve{UniversalKBID: kb.ID, ByTargetKB: out}, nil
+	return out, nil
+}
+
+// resolveBatchDocIDs returns the documents a batch currently contains: file
+// batches use their explicit items, folder batches match the folder prefix.
+func (s *universalDocService) resolveBatchDocIDs(
+	ctx context.Context, batch *types.UniversalDocBatch, universalKBID string,
+) ([]string, error) {
+	if batch.BatchKind == types.UniversalDocBatchKindFolder {
+		return s.repo.ListKnowledgeIDsByFolderPrefix(ctx, batch.TenantID, universalKBID, batch.FolderPath)
+	}
+	items, err := s.repo.ListBatchItems(ctx, batch.ID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.KnowledgeID)
+	}
+	return ids, nil
 }

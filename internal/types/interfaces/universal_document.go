@@ -11,6 +11,7 @@ import (
 // members, and their bindings to target knowledge bases.
 type UniversalDocRepository interface {
 	CreateBatch(ctx context.Context, batch *types.UniversalDocBatch) error
+	GetBatchByID(ctx context.Context, id string) (*types.UniversalDocBatch, error)
 	GetBatchByIDAndTenant(ctx context.Context, id string, tenantID uint64) (*types.UniversalDocBatch, error)
 	ListBatchesByTenant(ctx context.Context, tenantID uint64) ([]*types.UniversalDocBatch, error)
 	DeleteBatch(ctx context.Context, id string) error
@@ -23,7 +24,10 @@ type UniversalDocRepository interface {
 	// set atomically.
 	ReplaceBindings(ctx context.Context, tenantID uint64, batchID string, targetKBIDs []string) error
 	ListBindingsByBatch(ctx context.Context, batchID string) ([]*types.UniversalDocBinding, error)
-	ListBindingsByTargetKBs(ctx context.Context, tenantID uint64, targetKBIDs []string) ([]*types.UniversalDocBinding, error)
+	// ListBindingsByTargetKBsAllTenants returns bindings to the given target KBs
+	// across every source tenant. Callers must pass only KBs the caller can
+	// already access; the lookup itself applies no tenant filter.
+	ListBindingsByTargetKBsAllTenants(ctx context.Context, targetKBIDs []string) ([]*types.UniversalDocBinding, error)
 	DeleteBindingsByBatch(ctx context.Context, batchID string) error
 
 	// ListKnowledgeIDsByFolderPrefix returns the IDs of documents in kbID whose
@@ -45,10 +49,10 @@ type UniversalDocService interface {
 	CreateFolderBatch(ctx context.Context, tenantID uint64, creatorID string, files []*multipart.FileHeader, relativePaths []string, folderName string) (*types.UniversalDocBatch, error)
 	SetBindings(ctx context.Context, tenantID uint64, batchID string, targetKBIDs []string) error
 	DeleteBatch(ctx context.Context, tenantID uint64, batchID string) error
-	// ResolveBoundKnowledgeIDs returns the hidden universal KB id and, for each
-	// target KB that has bound universal documents, the knowledge IDs to search
-	// alongside it.
-	ResolveBoundKnowledgeIDs(ctx context.Context, tenantID uint64, targetKBIDs []string) (*types.UniversalDocResolve, error)
+	// ResolveBoundKnowledgeIDs returns, per source tenant, the hidden universal
+	// KB id and the knowledge IDs bound to the given (already authorized)
+	// target KBs.
+	ResolveBoundKnowledgeIDs(ctx context.Context, targetKBIDs []string) (*types.UniversalDocResolve, error)
 	// ListBatchDocuments returns the documents inside one batch so the UI can
 	// preview them through the same knowledge detail/chunk endpoints the KB
 	// list uses.

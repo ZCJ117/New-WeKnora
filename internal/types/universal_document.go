@@ -69,9 +69,15 @@ type UniversalDocBatchView struct {
 	DocumentIDs []string `json:"document_ids,omitempty"`
 }
 
-// UniversalDocResolve carries the hidden universal KB id and the per-target-KB
-// bound document IDs to inject into search targets.
+// UniversalDocResolve carries, per source tenant, the hidden universal KB id
+// and the per-target-KB bound document IDs to inject into search targets.
 type UniversalDocResolve struct {
+	ByTenant map[uint64]*UniversalDocTenantResolve
+}
+
+// UniversalDocTenantResolve is one source tenant's contribution: its hidden
+// universal KB and the target-KB -> document-ID mapping its bindings produce.
+type UniversalDocTenantResolve struct {
 	UniversalKBID string
 	ByTargetKB    map[string][]string
 }

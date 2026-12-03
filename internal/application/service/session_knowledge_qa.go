@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -655,29 +656,41 @@ func (s *sessionService) buildSearchTargets(
 	logger.Infof(ctx, "Built %d search targets: %d full KB, %d partial/tag KB, kbTenantMap=%v",
 		len(targets), len(fullKBIDs), len(targets)-len(fullKBIDs), kbTenantMap)
 
-	// Inject universal documents bound to the fully-searched KBs. Their chunks
-	// live in the hidden universal KB, so we add ONE knowledge-scoped target on
-	// that hidden KB carrying the union of bound doc IDs. The hidden KB carries
-	// the embedding model the documents were vectorized with — using a user KB
-	// id here would search the wrong vector space and recall nothing.
+	// Inject universal documents bound to the fully-searched KBs. Each source
+	// tenant's bound documents were vectorized with that tenant's embedding
+	// model in its hidden universal KB, so emit one knowledge-scoped target per
+	// source tenant. UniversalDocsByKB keeps the original target-KB mapping so
+	// the search tool can still narrow by the user-selected KB.
 	if s.universalDocService != nil && len(fullKBIDs) > 0 {
-		resolved, err := s.universalDocService.ResolveBoundKnowledgeIDs(ctx, tenantID, fullKBIDs)
+		resolved, err := s.universalDocService.ResolveBoundKnowledgeIDs(ctx, fullKBIDs)
 		if err != nil {
 			logger.Warnf(ctx, "resolve bound universal docs failed: %v", err)
-		} else if resolved != nil && resolved.UniversalKBID != "" && len(resolved.ByTargetKB) > 0 {
-			allDocIDs := make([]string, 0)
-			for _, docIDs := range resolved.ByTargetKB {
-				allDocIDs = append(allDocIDs, docIDs...)
+		} else if resolved != nil && len(resolved.ByTenant) > 0 {
+			sourceTenants := make([]uint64, 0, len(resolved.ByTenant))
+			for sourceTenantID := range resolved.ByTenant {
+				sourceTenants = append(sourceTenants, sourceTenantID)
 			}
-			allDocIDs = uniqueNonEmptyStrings(allDocIDs)
-			if len(allDocIDs) > 0 {
+			sort.Slice(sourceTenants, func(i, j int) bool { return sourceTenants[i] < sourceTenants[j] })
+			for _, sourceTenantID := range sourceTenants {
+				tenantResolve := resolved.ByTenant[sourceTenantID]
+				if tenantResolve == nil || tenantResolve.UniversalKBID == "" {
+					continue
+				}
+				allDocIDs := make([]string, 0)
+				for _, docIDs := range tenantResolve.ByTargetKB {
+					allDocIDs = append(allDocIDs, docIDs...)
+				}
+				allDocIDs = uniqueNonEmptyStrings(allDocIDs)
+				if len(allDocIDs) == 0 {
+					continue
+				}
 				targets = append(targets, &types.SearchTarget{
 					Type:                    types.SearchTargetTypeKnowledge,
-					KnowledgeBaseID:         resolved.UniversalKBID,
-					TenantID:                tenantID,
+					KnowledgeBaseID:         tenantResolve.UniversalKBID,
+					TenantID:                sourceTenantID,
 					KnowledgeIDs:            allDocIDs,
 					DisableRecallThresholds: true,
-					UniversalDocsByKB:       resolved.ByTargetKB,
+					UniversalDocsByKB:       tenantResolve.ByTargetKB,
 				})
 			}
 		}

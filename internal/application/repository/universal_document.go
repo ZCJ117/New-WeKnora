@@ -30,6 +30,14 @@ func (r *universalDocRepository) GetBatchByIDAndTenant(ctx context.Context, id s
 	return &b, nil
 }
 
+func (r *universalDocRepository) GetBatchByID(ctx context.Context, id string) (*types.UniversalDocBatch, error) {
+	var b types.UniversalDocBatch
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&b).Error; err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
 func (r *universalDocRepository) ListBatchesByTenant(ctx context.Context, tenantID uint64) ([]*types.UniversalDocBatch, error) {
 	var bs []*types.UniversalDocBatch
 	if err := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&bs).Error; err != nil {
@@ -95,13 +103,16 @@ func (r *universalDocRepository) ListBindingsByBatch(ctx context.Context, batchI
 	return bs, nil
 }
 
-func (r *universalDocRepository) ListBindingsByTargetKBs(ctx context.Context, tenantID uint64, targetKBIDs []string) ([]*types.UniversalDocBinding, error) {
+func (r *universalDocRepository) ListBindingsByTargetKBsAllTenants(
+	ctx context.Context, targetKBIDs []string,
+) ([]*types.UniversalDocBinding, error) {
 	if len(targetKBIDs) == 0 {
 		return nil, nil
 	}
 	var bs []*types.UniversalDocBinding
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND target_kb_id IN ?", tenantID, targetKBIDs).
+		Where("target_kb_id IN ?", targetKBIDs).
+		Order("batch_id").
 		Find(&bs).Error; err != nil {
 		return nil, err
 	}

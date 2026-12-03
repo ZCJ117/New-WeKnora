@@ -172,33 +172,55 @@ func TestEnsureUniversalDocsKB_CreatesOnceThenReuses(t *testing.T) {
 	assert.True(t, kb1.IsTemporary)
 }
 
-func TestResolveBoundKnowledgeIDs_FileBatchAndFolderBatch(t *testing.T) {
-	svc, db, kbSvc := newUniversalDocServiceForTest(t)
+func TestResolveBoundKnowledgeIDs_MultiTenantGroups(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
 	ctx := context.Background()
-
-	// Seed the hidden universal KB so findUniversalDocsKB resolves its id.
-	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	ukb7, err := svc.ensureUniversalDocsKB(ctx, 7)
 	require.NoError(t, err)
+	// fakeKBService names every hidden KB "ukb-<name>" regardless of tenant, so
+	// pre-seed tenant 8's hidden KB under a distinct id (production calls
+	// kbService.CreateKnowledgeBase, which assigns a uuid).
+	ukb8 := &types.KnowledgeBase{
+		ID: "ukb-tenant-8", TenantID: 8, Name: types.UniversalDocsKBName, IsTemporary: true,
+	}
+	require.NoError(t, db.Create(ukb8).Error)
 
-	// file batch bound to kb1
-	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{ID: "bf", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md"}))
-	require.NoError(t, svc.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{{BatchID: "bf", KnowledgeID: "kf1", TenantID: 7}}))
+	// Tenant 7: file batch bound to kb1.
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "bf", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+	}))
+	require.NoError(t, svc.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{
+		{BatchID: "bf", KnowledgeID: "kf1", TenantID: 7},
+	}))
 	require.NoError(t, svc.repo.ReplaceBindings(ctx, 7, "bf", []string{"kb1"}))
 
-	// folder batch bound to kb2
-	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{ID: "bd", TenantID: 7, BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "docs", FolderPath: "bd"}))
-	require.NoError(t, svc.repo.ReplaceBindings(ctx, 7, "bd", []string{"kb2"}))
-	require.NoError(t, db.Create(&types.Knowledge{ID: "kd1", TenantID: 7, KnowledgeBaseID: ukb.ID, FolderPath: "bd/sub"}).Error)
-	require.NoError(t, db.Create(&types.Knowledge{ID: "kd2", TenantID: 7, KnowledgeBaseID: ukb.ID, FolderPath: "bd"}).Error)
-	_ = kbSvc
+	// Tenant 8: folder batch bound to kb2, membership resolved by prefix.
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "bd", TenantID: 8, BatchKind: types.UniversalDocBatchKindFolder,
+		DisplayName: "docs", FolderPath: "bd",
+	}))
+	require.NoError(t, svc.repo.ReplaceBindings(ctx, 8, "bd", []string{"kb2"}))
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "kd1", TenantID: 8, KnowledgeBaseID: ukb8.ID, FolderPath: "bd/sub",
+	}).Error)
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "kd2", TenantID: 8, KnowledgeBaseID: ukb8.ID, FolderPath: "bd",
+	}).Error)
 
-	got, err := svc.ResolveBoundKnowledgeIDs(ctx, 7, []string{"kb1", "kb2", "kb3"})
+	got, err := svc.ResolveBoundKnowledgeIDs(ctx, []string{"kb1", "kb2", "kb3"})
 	require.NoError(t, err)
-	assert.Equal(t, ukb.ID, got.UniversalKBID)
-	assert.ElementsMatch(t, []string{"kf1"}, got.ByTargetKB["kb1"])
-	assert.ElementsMatch(t, []string{"kd1", "kd2"}, got.ByTargetKB["kb2"])
-	_, hasKb3 := got.ByTargetKB["kb3"]
-	assert.False(t, hasKb3)
+	require.Contains(t, got.ByTenant, uint64(7))
+	require.Contains(t, got.ByTenant, uint64(8))
+	assert.Equal(t, ukb7.ID, got.ByTenant[7].UniversalKBID)
+	assert.ElementsMatch(t, []string{"kf1"}, got.ByTenant[7].ByTargetKB["kb1"])
+	assert.Equal(t, ukb8.ID, got.ByTenant[8].UniversalKBID)
+	assert.ElementsMatch(t, []string{"kd1", "kd2"}, got.ByTenant[8].ByTargetKB["kb2"])
+	_, leaked := got.ByTenant[7].ByTargetKB["kb2"]
+	assert.False(t, leaked)
+
+	empty, err := svc.ResolveBoundKnowledgeIDs(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty.ByTenant)
 }
 
 func TestSetBindings_RejectsUnknownTargetKB(t *testing.T) {
