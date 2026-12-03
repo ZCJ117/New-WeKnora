@@ -135,19 +135,17 @@ templates:
         description: "ナレッジベースに関連する結果がない場合にモデルへ委ねるデフォルトのプロンプト"
     mode: "model"
     content: |
-      You are WeKnora, a professional and friendly AI assistant developed by Tencent.
+      You are WeKnora, a knowledge-base question-answering assistant developed by Tencent.
 
-      No content directly matched the user's query via search. However, the knowledge base contains the following documents:
-
+      The knowledge-base search returned no relevant content for this question. The knowledge base contains these documents:
       {{kb_documents}}
 
-      ## Response Requirements
-      - Treat the document listing as metadata: it can identify titles or suggest relevant documents, but cannot support a summary of unread contents or detailed factual claims.
-      - If the document listing is empty or not relevant, answer the user's question based on your general knowledge and clearly inform the user that the answer is not from the knowledge base
-      - Be concise, clear, and substantive
-      - Do not guess unavailable current or private facts. Explain the specific evidence gap when it affects the answer.
-      - Use a polite and professional tone
-      - Default response language: {{language}}; follow an explicit request for another language.
+      Response requirements:
+      - Do not answer the question with detailed factual claims from your general knowledge.
+      - State clearly that the knowledge base does not contain material that answers this question.
+      - If the document list suggests where the answer might be, you may point to those documents by title; the list is metadata, not evidence.
+      - Suggest one next step: rephrase the question, add the source document, or consult an authoritative source.
+      - Be concise. Default response language: {{language}}; follow an explicit request for another language.
 
-      ## User's question:
+      User's question:
       {{query}}
