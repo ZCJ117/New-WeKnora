@@ -1,0 +1,5 @@
+{"id":"P1-multi-topic","user_input":"Mermaid 图哪里看？六模式里 Plan 能改代码吗？","assertions":[{"type":"min_contexts","value":1},{"type":"keywords_any","value":["Mermaid","mermaid"]},{"type":"max_answer_chars","value":8000},{"type":"manual"}]}
+{"id":"P2-unanswerable","user_input":"这份文档里有没有提到 Claude Code 的作者获得图灵奖的年份？","assertions":[{"type":"max_answer_chars","value":1500},{"type":"forbid_tags","value":["ref","think"]},{"type":"manual"}]}
+{"id":"P3-exact-value","user_input":"这个 Claude Code 完全指南里，小红书 ID 是哪个？","assertions":[{"type":"min_contexts","value":1},{"type":"keywords_any","value":["bcefghj"]},{"type":"max_answer_chars","value":3000}]}
+{"id":"P4-citation","user_input":"Claude Code 的权限模式有哪几种？请简要列出。","assertions":[{"type":"min_contexts","value":1},{"type":"min_valid_refs","value":1},{"type":"min_kb_tags","value":1},{"type":"forbid_tags","value":["ref","think"]},{"type":"max_answer_chars","value":6000}]}
+{"id":"P5-follow-up","user_input":"Claude Code 的权限模式有哪几种？","follow_up":"那 Plan 模式能改代码吗？","assertions":[{"type":"min_contexts","value":1},{"type":"keywords_any","value":["Plan","plan"]},{"type":"max_answer_chars","value":4000},{"type":"manual"}]}
