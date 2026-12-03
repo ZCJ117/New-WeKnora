@@ -22,24 +22,31 @@ import (
 
 type stubUniversalDocService struct {
 	interfaces.UniversalDocService
-	listView  []*types.UniversalDocBatchView
-	batch     *types.UniversalDocBatch
-	docs      []*types.UniversalDocDocumentView
-	createErr error
+	listView        []*types.UniversalDocBatchView
+	batch           *types.UniversalDocBatch
+	batchPermission types.OrgMemberRole
+	docs            []*types.UniversalDocDocumentView
+	createErr       error
 }
 
-func (s *stubUniversalDocService) ListBatches(_ context.Context, _ uint64) ([]*types.UniversalDocBatchView, error) {
+func (s *stubUniversalDocService) ListBatches(
+	_ context.Context, _ types.Caller,
+) ([]*types.UniversalDocBatchView, error) {
 	return s.listView, nil
 }
 
-func (s *stubUniversalDocService) GetBatch(
-	_ context.Context, _ uint64, _ string,
-) (*types.UniversalDocBatch, error) {
-	return s.batch, nil
+func (s *stubUniversalDocService) GetVisibleBatch(
+	_ context.Context, _ types.Caller, _ string,
+) (*types.UniversalDocBatch, types.OrgMemberRole, error) {
+	permission := s.batchPermission
+	if !permission.IsValid() {
+		permission = types.OrgRoleAdmin
+	}
+	return s.batch, permission, nil
 }
 
 func (s *stubUniversalDocService) ListBatchDocuments(
-	_ context.Context, _ uint64, _ string,
+	_ context.Context, _ types.Caller, _ string,
 ) ([]*types.UniversalDocDocumentView, error) {
 	return s.docs, nil
 }
@@ -57,7 +64,7 @@ func TestUniversalDocHandler_ListBatches(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h := NewUniversalDocHandler(&stubUniversalDocService{
 		listView: []*types.UniversalDocBatchView{{ID: "b1", DisplayName: "a.md", BatchKind: "file"}},
-	}, nil)
+	}, nil, nil, nil)
 	r := gin.New()
 	r.GET("/universal-docs", func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), uint64(7))
@@ -92,7 +99,7 @@ func newUniversalDocErrorRouter(method, route string, h gin.HandlerFunc) *gin.En
 }
 
 func TestUniversalDocHandler_UploadFile_MissingFileIs400(t *testing.T) {
-	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil)
+	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil, nil, nil)
 	r := newUniversalDocErrorRouter(http.MethodPost, "/universal-docs/file", h.UploadFile)
 
 	w := httptest.NewRecorder()
@@ -108,7 +115,7 @@ func TestUniversalDocHandler_UploadFolder_NoFilesIs400(t *testing.T) {
 	require.NoError(t, mw.WriteField("folderName", "docs"))
 	require.NoError(t, mw.Close())
 
-	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil)
+	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil, nil, nil)
 	r := newUniversalDocErrorRouter(http.MethodPost, "/universal-docs/folder", h.UploadFolder)
 
 	w := httptest.NewRecorder()
@@ -120,7 +127,7 @@ func TestUniversalDocHandler_UploadFolder_NoFilesIs400(t *testing.T) {
 }
 
 func TestUniversalDocHandler_SetBindings_InvalidJSONIs400(t *testing.T) {
-	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil)
+	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil, nil, nil)
 	r := newUniversalDocErrorRouter(http.MethodPut, "/universal-docs/:batchId/bindings", h.SetBindings)
 
 	w := httptest.NewRecorder()
@@ -139,7 +146,7 @@ func TestUniversalDocHandler_SetBindings_InvalidJSONIs400(t *testing.T) {
 func newUniversalDocDownloadRouter(t *testing.T, svc *stubUniversalDocService, kg interfaces.KnowledgeService) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	h := NewUniversalDocHandler(svc, kg)
+	h := NewUniversalDocHandler(svc, kg, nil, nil)
 	r := gin.New()
 	r.Use(middleware.ErrorHandler())
 	r.GET("/universal-docs/:batchId/download", func(c *gin.Context) {
@@ -152,7 +159,7 @@ func newUniversalDocDownloadRouter(t *testing.T, svc *stubUniversalDocService, k
 func TestUniversalDocHandler_DownloadBatch_FolderZIPKeepsStructure(t *testing.T) {
 	svc := &stubUniversalDocService{
 		batch: &types.UniversalDocBatch{
-			ID: "b1", BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "资料",
+			ID: "b1", TenantID: 7, BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "资料",
 		},
 		docs: []*types.UniversalDocDocumentView{
 			{ID: "a", FileName: "a.md", RelativePath: "a.md"},
@@ -187,7 +194,7 @@ func TestUniversalDocHandler_DownloadBatch_FolderZIPKeepsStructure(t *testing.T)
 func TestUniversalDocHandler_DownloadBatch_EmptyBatchIs400(t *testing.T) {
 	svc := &stubUniversalDocService{
 		batch: &types.UniversalDocBatch{
-			ID: "b1", BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "资料",
+			ID: "b1", TenantID: 7, BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "资料",
 		},
 	}
 	r := newUniversalDocDownloadRouter(t, svc, &downloadKnowledgeStub{})
@@ -204,7 +211,7 @@ func TestUniversalDocHandler_DownloadBatch_EmptyBatchIs400(t *testing.T) {
 func TestUniversalDocHandler_UploadFile_DuplicateIs409(t *testing.T) {
 	existing := &types.Knowledge{ID: "k1", FileName: "a.md"}
 	svc := &stubUniversalDocService{createErr: types.NewDuplicateFileError(existing)}
-	h := NewUniversalDocHandler(svc, nil)
+	h := NewUniversalDocHandler(svc, nil, nil, nil)
 	r := newUniversalDocErrorRouter(http.MethodPost, "/universal-docs/file", h.UploadFile)
 
 	var buf bytes.Buffer
@@ -222,4 +229,120 @@ func TestUniversalDocHandler_UploadFile_DuplicateIs409(t *testing.T) {
 
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "a.md")
+}
+
+type stubUniversalUserService struct {
+	interfaces.UserService
+	users map[string]*types.User
+}
+
+func (s *stubUniversalUserService) GetUsersByIDs(
+	_ context.Context, ids []string,
+) (map[string]*types.User, error) {
+	out := map[string]*types.User{}
+	for _, id := range ids {
+		if u := s.users[id]; u != nil {
+			out[id] = u
+		}
+	}
+	return out, nil
+}
+
+type stubUniversalTenantService struct {
+	interfaces.TenantService
+	tenants map[uint64]*types.Tenant
+}
+
+func (s *stubUniversalTenantService) GetTenantsByIDs(
+	_ context.Context, ids []uint64,
+) (map[uint64]*types.Tenant, error) {
+	out := map[uint64]*types.Tenant{}
+	for _, id := range ids {
+		if tenant := s.tenants[id]; tenant != nil {
+			out[id] = tenant
+		}
+	}
+	return out, nil
+}
+
+func newUniversalDocListRouter(h *UniversalDocHandler) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(middleware.ErrorHandler())
+	r.GET("/universal-docs", func(c *gin.Context) {
+		c.Set(types.TenantIDContextKey.String(), uint64(7))
+		c.Set(types.UserIDContextKey.String(), "u-7")
+		h.ListBatches(c)
+	})
+	r.GET("/universal-docs/:batchId/documents", func(c *gin.Context) {
+		c.Set(types.TenantIDContextKey.String(), uint64(7))
+		c.Set(types.UserIDContextKey.String(), "u-7")
+		h.ListBatchDocuments(c)
+	})
+	return r
+}
+
+func TestUniversalDocHandler_ListBatches_FillsNames(t *testing.T) {
+	svc := &stubUniversalDocService{listView: []*types.UniversalDocBatchView{{
+		ID: "b1", DisplayName: "a.md", CreatorID: "u1", OwnerTenantID: 2,
+	}}}
+	h := NewUniversalDocHandler(svc, nil,
+		&stubUniversalUserService{users: map[string]*types.User{
+			"u1": {ID: "u1", Username: "alice"},
+		}},
+		&stubUniversalTenantService{tenants: map[uint64]*types.Tenant{
+			2: {ID: 2, Name: "Beta"},
+		}},
+	)
+	r := newUniversalDocListRouter(h)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/universal-docs", nil))
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body struct {
+		Data []*types.UniversalDocBatchView `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Data, 1)
+	assert.Equal(t, "alice", body.Data[0].CreatorName)
+	assert.Equal(t, "Beta", body.Data[0].OwnerTenantName)
+}
+
+func TestUniversalDocHandler_ListBatchDocuments_FillsUploaderName(t *testing.T) {
+	svc := &stubUniversalDocService{docs: []*types.UniversalDocDocumentView{
+		{ID: "ud1", FileName: "a.md", UploaderID: "u1"},
+	}}
+	h := NewUniversalDocHandler(svc, nil,
+		&stubUniversalUserService{users: map[string]*types.User{
+			"u1": {ID: "u1", Username: "alice"},
+		}}, nil,
+	)
+	r := newUniversalDocListRouter(h)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/universal-docs/b1/documents", nil))
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body struct {
+		Data []*types.UniversalDocDocumentView `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Data, 1)
+	assert.Equal(t, "alice", body.Data[0].UploaderName)
+}
+
+func TestUniversalDocHandler_DownloadBatch_ForeignViewerForbidden(t *testing.T) {
+	svc := &stubUniversalDocService{
+		batch: &types.UniversalDocBatch{
+			ID: "b1", TenantID: 9, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+		},
+		batchPermission: types.OrgRoleViewer,
+	}
+	r := newUniversalDocDownloadRouter(t, svc, nil)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/universal-docs/b1/download", nil))
+
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 }

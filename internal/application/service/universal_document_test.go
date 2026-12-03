@@ -63,6 +63,31 @@ func (f *fakeKBService) GetKnowledgeBaseByIDOnly(_ context.Context, id string) (
 	return &kb, nil
 }
 
+// GetKnowledgeBaseByID satisfies access.KBGetter for the universal resolver.
+func (f *fakeKBService) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return f.GetKnowledgeBaseByIDOnly(ctx, id)
+}
+
+// fakeUniversalKBShare records organization shares as a fixed map.
+type fakeUniversalKBShare struct {
+	interfaces.KBShareService
+	shared map[string]types.OrgMemberRole
+	listed []*types.SharedKnowledgeBaseInfo
+}
+
+func (f *fakeUniversalKBShare) CheckTenantKBPermission(
+	_ context.Context, kbID string, _ uint64, _ types.TenantRole,
+) (types.OrgMemberRole, bool, error) {
+	role, ok := f.shared[kbID]
+	return role, ok, nil
+}
+
+func (f *fakeUniversalKBShare) ListSharedKnowledgeBases(
+	_ context.Context, _ uint64, _ types.TenantRole,
+) ([]*types.SharedKnowledgeBaseInfo, error) {
+	return f.listed, nil
+}
+
 func newUniversalDocRepoForTest(db *gorm.DB) interfaces.UniversalDocRepository {
 	return repository.NewUniversalDocRepository(db)
 }
@@ -328,7 +353,7 @@ func TestListBatches_DoesNotCreateHiddenKB(t *testing.T) {
 		{BatchID: "bf", KnowledgeID: "k1", TenantID: 7},
 	}))
 
-	views, err := svc.ListBatches(ctx, 7)
+	views, err := svc.ListBatches(ctx, types.Caller{TenantID: 7})
 	require.NoError(t, err)
 	require.Len(t, views, 1)
 	assert.Equal(t, 1, views[0].DocumentCount)
@@ -349,7 +374,7 @@ func TestListBatches_BackfillsSummaryModelOnHiddenKB(t *testing.T) {
 		ID: "bf", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
 	}))
 
-	_, err := svc.ListBatches(context.Background(), 7)
+	_, err := svc.ListBatches(context.Background(), types.Caller{TenantID: 7})
 	require.NoError(t, err)
 
 	var stored types.KnowledgeBase
@@ -538,17 +563,133 @@ func TestListBatchDocuments_FileAndFolderBatches(t *testing.T) {
 		ID: "other", TenantID: 7, KnowledgeBaseID: "some-other-kb", FileName: "z.md", FolderPath: "bd",
 	}).Error)
 
-	fileDocs, err := svc.ListBatchDocuments(ctx, 7, "bf")
+	fileDocs, err := svc.ListBatchDocuments(ctx, types.Caller{TenantID: 7}, "bf")
 	require.NoError(t, err)
 	require.Len(t, fileDocs, 1)
 	assert.Equal(t, "kf1", fileDocs[0].ID)
 	assert.Equal(t, "a.md", fileDocs[0].RelativePath)
 
-	folderDocs, err := svc.ListBatchDocuments(ctx, 7, "bd")
+	folderDocs, err := svc.ListBatchDocuments(ctx, types.Caller{TenantID: 7}, "bd")
 	require.NoError(t, err)
 	require.Len(t, folderDocs, 2)
 	assert.Equal(t, "kd1", folderDocs[0].ID)
 	assert.Equal(t, "sub/x.md", folderDocs[0].RelativePath)
 	assert.Equal(t, "kd2", folderDocs[1].ID)
 	assert.Equal(t, "y.md", folderDocs[1].RelativePath)
+}
+
+func TestListBatches_IncludesBatchSharedThroughAccessibleKB(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	hidden, err := svc.ensureUniversalDocsKB(ctx, 2)
+	require.NoError(t, err)
+	svc.kbShareService = &fakeUniversalKBShare{
+		shared: map[string]types.OrgMemberRole{"kb-shared": types.OrgRoleViewer},
+		listed: []*types.SharedKnowledgeBaseInfo{{
+			KnowledgeBase: &types.KnowledgeBase{ID: "kb-shared", TenantID: 2},
+			Permission:    types.OrgRoleViewer,
+		}},
+	}
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "b2", TenantID: 2, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "shared.md",
+	}))
+	require.NoError(t, svc.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{
+		{BatchID: "b2", KnowledgeID: "k2", TenantID: 2},
+	}))
+	// kb-hidden is bound but not accessible; the view must only expose kb-shared.
+	require.NoError(t, svc.repo.ReplaceBindings(ctx, 2, "b2", []string{"kb-shared", "kb-hidden"}))
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "k2", TenantID: 2, KnowledgeBaseID: hidden.ID, FileName: "shared.md",
+	}).Error)
+
+	views, err := svc.ListBatches(ctx, types.Caller{TenantID: 1, Role: types.TenantRoleViewer})
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	assert.True(t, views[0].FromShared)
+	assert.Equal(t, uint64(2), views[0].OwnerTenantID)
+	assert.Equal(t, []string{"kb-shared"}, views[0].BoundKBIDs)
+	assert.Equal(t, 1, views[0].DocumentCount)
+}
+
+func TestSetBindings_AllowsSharedEditorKBAndRejectsViewer(t *testing.T) {
+	svc, _, kbSvc := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "b1", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+	}))
+	kbSvc.byID = map[string]*types.KnowledgeBase{
+		"kb-shared": {ID: "kb-shared", TenantID: 8},
+	}
+	ctx = types.WithCaller(ctx, types.Caller{TenantID: 7, Role: types.TenantRoleAdmin})
+
+	svc.kbShareService = &fakeUniversalKBShare{shared: map[string]types.OrgMemberRole{
+		"kb-shared": types.OrgRoleEditor,
+	}}
+	require.NoError(t, svc.SetBindings(ctx, 7, "b1", []string{"kb-shared"}))
+
+	svc.kbShareService = &fakeUniversalKBShare{shared: map[string]types.OrgMemberRole{
+		"kb-shared": types.OrgRoleViewer,
+	}}
+	require.Error(t, svc.SetBindings(ctx, 7, "b1", []string{"kb-shared"}))
+}
+
+func TestGetVisibleBatch_ForeignBatchReturnsEffectivePermission(t *testing.T) {
+	svc, _, kbSvc := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "b2", TenantID: 2, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "x",
+	}))
+	require.NoError(t, svc.repo.ReplaceBindings(ctx, 2, "b2", []string{"kb-shared"}))
+	kbSvc.byID = map[string]*types.KnowledgeBase{"kb-shared": {ID: "kb-shared", TenantID: 2}}
+	svc.kbShareService = &fakeUniversalKBShare{shared: map[string]types.OrgMemberRole{
+		"kb-shared": types.OrgRoleViewer,
+	}}
+
+	batch, permission, err := svc.GetVisibleBatch(
+		ctx, types.Caller{TenantID: 1, Role: types.TenantRoleViewer}, "b2",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(2), batch.TenantID)
+	assert.Equal(t, types.OrgRoleViewer, permission)
+
+	svc.kbShareService = &fakeUniversalKBShare{}
+	_, _, err = svc.GetVisibleBatch(ctx, types.Caller{TenantID: 3}, "b2")
+	require.Error(t, err)
+}
+
+func TestResolveKnowledgeAccess_ViewerViaSharedBinding(t *testing.T) {
+	svc, _, kbSvc := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb := &types.KnowledgeBase{
+		ID: "ukb", TenantID: 2, Name: types.UniversalDocsKBName, IsTemporary: true,
+	}
+	kbSvc.byID = map[string]*types.KnowledgeBase{
+		"ukb":       ukb,
+		"kb-shared": {ID: "kb-shared", TenantID: 2},
+	}
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "b1", TenantID: 2, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+	}))
+	require.NoError(t, svc.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{
+		{BatchID: "b1", KnowledgeID: "ud1", TenantID: 2},
+	}))
+	require.NoError(t, svc.repo.ReplaceBindings(ctx, 2, "b1", []string{"kb-shared"}))
+	svc.kbShareService = &fakeUniversalKBShare{shared: map[string]types.OrgMemberRole{
+		"kb-shared": types.OrgRoleViewer,
+	}}
+	knowledge := &types.Knowledge{ID: "ud1", TenantID: 2, KnowledgeBaseID: "ukb"}
+
+	tenantID, permission, err := svc.ResolveKnowledgeAccess(
+		ctx, types.Caller{TenantID: 1, Role: types.TenantRoleViewer},
+		knowledge, ukb, types.OrgRoleViewer,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(2), tenantID)
+	assert.Equal(t, types.OrgRoleViewer, permission)
+
+	_, _, err = svc.ResolveKnowledgeAccess(
+		ctx, types.Caller{TenantID: 1, Role: types.TenantRoleViewer},
+		knowledge, ukb, types.OrgRoleEditor,
+	)
+	require.Error(t, err)
 }

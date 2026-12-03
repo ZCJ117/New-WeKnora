@@ -67,6 +67,17 @@ type UniversalDocBatchView struct {
 	// download the original file without a second round trip. Folder batches
 	// resolve membership by prefix and leave this empty.
 	DocumentIDs []string `json:"document_ids,omitempty"`
+	// CreatorID / CreatorName identify who uploaded the batch; CreatorName is
+	// filled by the handler at read time and stays empty when unresolvable.
+	CreatorID   string `json:"creator_id,omitempty"`
+	CreatorName string `json:"creator_name,omitempty"`
+	// OwnerTenantID / OwnerTenantName identify the workspace that owns the
+	// batch; OwnerTenantName is filled by the handler at read time.
+	OwnerTenantID   uint64 `json:"owner_tenant_id"`
+	OwnerTenantName string `json:"owner_tenant_name,omitempty"`
+	// FromShared marks a batch owned by another workspace and published
+	// through a bound KB; such batches are read-only.
+	FromShared bool `json:"from_shared,omitempty"`
 }
 
 // UniversalDocResolve carries, per source tenant, the hidden universal KB id
@@ -98,4 +109,9 @@ type UniversalDocDocumentView struct {
 	RelativePath    string    `json:"relative_path"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
+	// UploaderID is empty for documents uploaded before uploader tracking;
+	// UploaderName is filled by the handler at read time and stays empty when
+	// unresolvable.
+	UploaderID   string `json:"uploader_id,omitempty"`
+	UploaderName string `json:"uploader_name,omitempty"`
 }

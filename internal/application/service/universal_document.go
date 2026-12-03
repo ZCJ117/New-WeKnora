@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -23,6 +24,7 @@ type universalDocService struct {
 	kbService        interfaces.KnowledgeBaseService
 	knowledgeService interfaces.KnowledgeService
 	modelService     interfaces.ModelService
+	kbShareService   interfaces.KBShareService
 	db               *gorm.DB
 	ensureGroup      singleflight.Group
 }
@@ -33,6 +35,7 @@ func NewUniversalDocService(
 	kbService interfaces.KnowledgeBaseService,
 	knowledgeService interfaces.KnowledgeService,
 	modelService interfaces.ModelService,
+	kbShareService interfaces.KBShareService,
 	db *gorm.DB,
 ) interfaces.UniversalDocService {
 	return &universalDocService{
@@ -40,6 +43,7 @@ func NewUniversalDocService(
 		kbService:        kbService,
 		knowledgeService: knowledgeService,
 		modelService:     modelService,
+		kbShareService:   kbShareService,
 		db:               db,
 	}
 }
@@ -410,16 +414,37 @@ func (s *universalDocService) SetBindings(ctx context.Context, tenantID uint64, 
 	if _, err := s.repo.GetBatchByIDAndTenant(ctx, batchID, tenantID); err != nil {
 		return apperrors.NewNotFoundError("universal document batch not found")
 	}
+	caller := types.CallerFromContext(ctx).Normalize()
+	if caller.TenantID == 0 {
+		caller.TenantID = tenantID
+	}
 	for _, kbID := range targetKBIDs {
 		if kbID == "" {
 			continue
 		}
 		// GetKnowledgeBaseByIDOnly is the tenant-agnostic service getter; the
-		// tenant + temporary checks below provide the scoping the repository's
-		// GetKnowledgeBaseByIDAndTenant would, without adding a new interface
-		// method.
+		// temporary check and tenant/share checks below provide the scoping the
+		// repository's GetKnowledgeBaseByIDAndTenant would, without adding a new
+		// interface method.
 		kb, err := s.kbService.GetKnowledgeBaseByIDOnly(ctx, kbID)
-		if err != nil || kb == nil || kb.TenantID != tenantID || kb.IsTemporary {
+		if err != nil || kb == nil || kb.IsTemporary {
+			return apperrors.NewBadRequestError("target knowledge base not found or invalid: " + kbID)
+		}
+		if kb.TenantID == tenantID {
+			continue
+		}
+		// Cross-tenant targets are allowed only when the owner itself can edit
+		// the KB through an organization share; binding is the publication act.
+		permission := types.OrgMemberRole("")
+		if s.kbShareService != nil && caller.TenantID == tenantID {
+			permission, _, err = s.kbShareService.CheckTenantKBPermission(
+				ctx, kbID, caller.TenantID, caller.Role,
+			)
+			if err != nil {
+				return apperrors.NewBadRequestError("target knowledge base not found or invalid: " + kbID)
+			}
+		}
+		if !permission.HasPermission(types.OrgRoleEditor) {
 			return apperrors.NewBadRequestError("target knowledge base not found or invalid: " + kbID)
 		}
 	}
@@ -464,14 +489,22 @@ func (s *universalDocService) DeleteBatch(ctx context.Context, tenantID uint64, 
 	return s.repo.DeleteBatch(ctx, batchID)
 }
 
-func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) ([]*types.UniversalDocBatchView, error) {
-	batches, err := s.repo.ListBatchesByTenant(ctx, tenantID)
+func (s *universalDocService) ListBatches(
+	ctx context.Context, caller types.Caller,
+) ([]*types.UniversalDocBatchView, error) {
+	caller = caller.Normalize()
+	if caller.TenantID == 0 {
+		return []*types.UniversalDocBatchView{}, nil
+	}
+	batches, err := s.repo.ListBatchesByTenant(ctx, caller.TenantID)
 	if err != nil {
 		return nil, err
 	}
 	// Repair the hidden KB's summary model on every panel load so documents
 	// uploaded by an older build can regenerate their summaries too.
-	kb := s.ensureUniversalDocsSummaryModel(ctx, tenantID, s.findUniversalDocsKB(ctx, tenantID))
+	hiddenKB := s.ensureUniversalDocsSummaryModel(
+		ctx, caller.TenantID, s.findUniversalDocsKB(ctx, caller.TenantID),
+	)
 	views := make([]*types.UniversalDocBatchView, 0, len(batches))
 	for _, b := range batches {
 		bindings, err := s.repo.ListBindingsByBatch(ctx, b.ID)
@@ -482,61 +515,283 @@ func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) 
 		for _, bd := range bindings {
 			boundIDs = append(boundIDs, bd.TargetKBID)
 		}
-		var docCount int
-		var itemIDs []string
-		if b.BatchKind == types.UniversalDocBatchKindFolder {
-			if kb != nil {
-				ids, err := s.repo.ListKnowledgeIDsByFolderPrefix(ctx, tenantID, kb.ID, b.FolderPath)
-				if err != nil {
-					return nil, err
-				}
-				docCount = len(ids)
-			}
-		} else {
-			items, err := s.repo.ListBatchItems(ctx, b.ID)
-			if err != nil {
-				return nil, err
-			}
-			docCount = len(items)
-			itemIDs = make([]string, 0, len(items))
-			for _, it := range items {
-				itemIDs = append(itemIDs, it.KnowledgeID)
-			}
+		view, err := s.buildBatchView(ctx, b, boundIDs, hiddenKB)
+		if err != nil {
+			return nil, err
 		}
-		views = append(views, &types.UniversalDocBatchView{
-			ID:            b.ID,
-			BatchKind:     b.BatchKind,
-			DisplayName:   b.DisplayName,
-			DocumentCount: docCount,
-			BoundKBIDs:    boundIDs,
-			CreatedAt:     b.CreatedAt,
-			DocumentIDs:   itemIDs,
-		})
+		views = append(views, view)
+	}
+	accessible, err := s.accessibleKBIDs(ctx, caller)
+	if err != nil {
+		return nil, err
+	}
+	if len(accessible) > 0 {
+		shared, err := s.listSharedBatchViews(ctx, caller, accessible)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, shared...)
 	}
 	return views, nil
 }
 
-// ListBatchDocuments returns the documents inside one batch for the preview
-// surface. The rows are plain knowledge records of the hidden universal KB,
-// so the UI can open them through the same knowledge detail/chunk endpoints
-// the 本空间 list uses.
-func (s *universalDocService) ListBatchDocuments(ctx context.Context, tenantID uint64, batchID string) ([]*types.UniversalDocDocumentView, error) {
-	batch, err := s.repo.GetBatchByIDAndTenant(ctx, batchID, tenantID)
-	if err != nil {
-		return nil, apperrors.NewNotFoundError("universal document batch not found")
+// buildBatchView projects one batch for the panel. Folder membership is
+// resolved by prefix; file batches also expose their document IDs so the UI
+// can stream the original file without another round trip.
+func (s *universalDocService) buildBatchView(
+	ctx context.Context, b *types.UniversalDocBatch, boundKBIDs []string,
+	hiddenKB *types.KnowledgeBase,
+) (*types.UniversalDocBatchView, error) {
+	var docIDs []string
+	if b.BatchKind == types.UniversalDocBatchKindFolder {
+		if hiddenKB != nil {
+			ids, err := s.repo.ListKnowledgeIDsByFolderPrefix(
+				ctx, b.TenantID, hiddenKB.ID, b.FolderPath,
+			)
+			if err != nil {
+				return nil, err
+			}
+			docIDs = ids
+		}
+	} else {
+		items, err := s.repo.ListBatchItems(ctx, b.ID)
+		if err != nil {
+			return nil, err
+		}
+		docIDs = make([]string, 0, len(items))
+		for _, it := range items {
+			docIDs = append(docIDs, it.KnowledgeID)
+		}
 	}
-	kb := s.ensureUniversalDocsSummaryModel(ctx, tenantID, s.findUniversalDocsKB(ctx, tenantID))
+	if boundKBIDs == nil {
+		boundKBIDs = []string{}
+	}
+	view := &types.UniversalDocBatchView{
+		ID:            b.ID,
+		BatchKind:     b.BatchKind,
+		DisplayName:   b.DisplayName,
+		DocumentCount: len(docIDs),
+		BoundKBIDs:    boundKBIDs,
+		CreatedAt:     b.CreatedAt,
+		CreatorID:     b.CreatorID,
+		OwnerTenantID: b.TenantID,
+	}
+	if b.BatchKind == types.UniversalDocBatchKindFile {
+		view.DocumentIDs = docIDs
+	}
+	return view, nil
+}
+
+// accessibleKBIDs is the caller's view of knowledge it may read: own
+// non-temporary KBs plus organization-shared KBs with an effective role.
+func (s *universalDocService) accessibleKBIDs(
+	ctx context.Context, caller types.Caller,
+) ([]string, error) {
+	seen := map[string]bool{}
+	ids := make([]string, 0)
+	own, err := s.kbService.ListKnowledgeBasesByTenantID(ctx, caller.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, kb := range own {
+		if kb == nil || kb.ID == "" || kb.IsTemporary || seen[kb.ID] {
+			continue
+		}
+		seen[kb.ID] = true
+		ids = append(ids, kb.ID)
+	}
+	if s.kbShareService == nil {
+		return ids, nil
+	}
+	shared, err := s.kbShareService.ListSharedKnowledgeBases(ctx, caller.TenantID, caller.Role)
+	if err != nil {
+		return nil, err
+	}
+	for _, info := range shared {
+		if info == nil || info.KnowledgeBase == nil {
+			continue
+		}
+		kbID := info.KnowledgeBase.ID
+		if kbID == "" || seen[kbID] || !info.Permission.IsValid() {
+			continue
+		}
+		seen[kbID] = true
+		ids = append(ids, kbID)
+	}
+	return ids, nil
+}
+
+// listSharedBatchViews lists batches owned by other workspaces that are
+// published (bound) to any KB in the caller's accessible set. Only the
+// accessible subset of each batch's bindings is exposed.
+func (s *universalDocService) listSharedBatchViews(
+	ctx context.Context, caller types.Caller, accessible []string,
+) ([]*types.UniversalDocBatchView, error) {
+	accessibleSet := make(map[string]bool, len(accessible))
+	for _, id := range accessible {
+		accessibleSet[id] = true
+	}
+	bindings, err := s.repo.ListBindingsByTargetKBsAllTenants(ctx, accessible)
+	if err != nil {
+		return nil, err
+	}
+	handled := map[string]bool{}
+	hiddenCache := map[uint64]*types.KnowledgeBase{}
+	views := make([]*types.UniversalDocBatchView, 0)
+	for _, binding := range bindings {
+		if binding == nil || binding.TenantID == caller.TenantID || handled[binding.BatchID] {
+			continue
+		}
+		handled[binding.BatchID] = true
+		batch, err := s.repo.GetBatchByID(ctx, binding.BatchID)
+		if err != nil || batch.TenantID != binding.TenantID {
+			continue
+		}
+		hiddenKB, cached := hiddenCache[batch.TenantID]
+		if !cached {
+			hiddenKB = s.findUniversalDocsKB(ctx, batch.TenantID)
+			hiddenCache[batch.TenantID] = hiddenKB
+		}
+		batchBindings, err := s.repo.ListBindingsByBatch(ctx, batch.ID)
+		if err != nil {
+			return nil, err
+		}
+		boundIDs := make([]string, 0, len(batchBindings))
+		for _, bd := range batchBindings {
+			if accessibleSet[bd.TargetKBID] {
+				boundIDs = append(boundIDs, bd.TargetKBID)
+			}
+		}
+		view, err := s.buildBatchView(ctx, batch, boundIDs, hiddenKB)
+		if err != nil {
+			return nil, err
+		}
+		view.FromShared = true
+		views = append(views, view)
+	}
+	sort.SliceStable(views, func(i, j int) bool {
+		return views[i].CreatedAt.After(views[j].CreatedAt)
+	})
+	return views, nil
+}
+
+// effectiveReadPermission resolves the caller's read role on one KB. Missing
+// KBs and shares resolve to no permission rather than an error so one stale
+// binding never hides an otherwise visible batch.
+func (s *universalDocService) effectiveReadPermission(
+	ctx context.Context, caller types.Caller, kbID string,
+) (types.OrgMemberRole, error) {
+	if kbID == "" || caller.TenantID == 0 {
+		return "", nil
+	}
+	kb, err := s.kbService.GetKnowledgeBaseByIDOnly(ctx, kbID)
+	if err != nil || kb == nil {
+		return "", nil
+	}
+	if kb.TenantID == caller.TenantID {
+		if kb.IsTemporary {
+			return "", nil
+		}
+		return types.OrgRoleAdmin, nil
+	}
+	if s.kbShareService == nil {
+		return "", nil
+	}
+	permission, shared, err := s.kbShareService.CheckTenantKBPermission(
+		ctx, kbID, caller.TenantID, caller.Role,
+	)
+	if err != nil {
+		return "", err
+	}
+	if !shared || !permission.IsValid() {
+		return "", nil
+	}
+	return permission, nil
+}
+
+// visibleBatchPermission returns the best effective permission across the
+// batch's bound target KBs.
+func (s *universalDocService) visibleBatchPermission(
+	ctx context.Context, caller types.Caller, batchID string,
+) (types.OrgMemberRole, error) {
+	bindings, err := s.repo.ListBindingsByBatch(ctx, batchID)
+	if err != nil {
+		return "", err
+	}
+	best := types.OrgMemberRole("")
+	for _, binding := range bindings {
+		permission, err := s.effectiveReadPermission(ctx, caller, binding.TargetKBID)
+		if err != nil {
+			return "", err
+		}
+		if permission.IsValid() && (!best.IsValid() || permission.HasPermission(best)) {
+			best = permission
+		}
+	}
+	return best, nil
+}
+
+// GetVisibleBatch returns a batch the caller may read. Own batches grant
+// admin; foreign batches grant the best effective permission on their bound
+// target KBs. Foreign batches with no such binding are reported as not found
+// so their existence does not leak.
+func (s *universalDocService) GetVisibleBatch(
+	ctx context.Context, caller types.Caller, batchID string,
+) (*types.UniversalDocBatch, types.OrgMemberRole, error) {
+	caller = caller.Normalize()
+	batch, err := s.repo.GetBatchByID(ctx, batchID)
+	if err != nil || batch == nil {
+		return nil, "", apperrors.NewNotFoundError("universal document batch not found")
+	}
+	if caller.TenantID != 0 && batch.TenantID == caller.TenantID {
+		return batch, types.OrgRoleAdmin, nil
+	}
+	permission, err := s.visibleBatchPermission(ctx, caller, batchID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !permission.IsValid() {
+		return nil, "", apperrors.NewNotFoundError("universal document batch not found")
+	}
+	return batch, permission, nil
+}
+
+// ListBatchDocuments returns the documents inside one visible batch for the
+// preview surface. The rows are plain knowledge records of the hidden
+// universal KB, so the UI can open them through the same knowledge
+// detail/chunk endpoints the 本空间 list uses.
+func (s *universalDocService) ListBatchDocuments(
+	ctx context.Context, caller types.Caller, batchID string,
+) ([]*types.UniversalDocDocumentView, error) {
+	batch, _, err := s.GetVisibleBatch(ctx, caller, batchID)
+	if err != nil {
+		return nil, err
+	}
+	return s.listBatchDocuments(ctx, batch)
+}
+
+// listBatchDocuments renders one already-authorized batch. All lookups run in
+// the batch owner's tenant; the caller's tenant is never substituted.
+func (s *universalDocService) listBatchDocuments(
+	ctx context.Context, batch *types.UniversalDocBatch,
+) ([]*types.UniversalDocDocumentView, error) {
+	kb := s.ensureUniversalDocsSummaryModel(
+		ctx, batch.TenantID, s.findUniversalDocsKB(ctx, batch.TenantID),
+	)
 	if kb == nil {
 		return []*types.UniversalDocDocumentView{}, nil
 	}
 	var docIDs []string
+	var err error
 	if batch.BatchKind == types.UniversalDocBatchKindFolder {
-		docIDs, err = s.repo.ListKnowledgeIDsByFolderPrefix(ctx, tenantID, kb.ID, batch.FolderPath)
+		docIDs, err = s.repo.ListKnowledgeIDsByFolderPrefix(
+			ctx, batch.TenantID, kb.ID, batch.FolderPath,
+		)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		items, ierr := s.repo.ListBatchItems(ctx, batchID)
+		items, ierr := s.repo.ListBatchItems(ctx, batch.ID)
 		if ierr != nil {
 			return nil, ierr
 		}
@@ -548,7 +803,7 @@ func (s *universalDocService) ListBatchDocuments(ctx context.Context, tenantID u
 	if len(docIDs) == 0 {
 		return []*types.UniversalDocDocumentView{}, nil
 	}
-	docs, err := s.knowledgeService.GetKnowledgeBatch(ctx, tenantID, docIDs)
+	docs, err := s.knowledgeService.GetKnowledgeBatch(ctx, batch.TenantID, docIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -574,6 +829,7 @@ func (s *universalDocService) ListBatchDocuments(ctx context.Context, tenantID u
 			ParseStatus:     k.ParseStatus,
 			EnableStatus:    k.EnableStatus,
 			RelativePath:    relativePath,
+			UploaderID:      k.UploaderID,
 			CreatedAt:       k.CreatedAt,
 			UpdatedAt:       k.UpdatedAt,
 		})
@@ -587,14 +843,23 @@ func (s *universalDocService) ListBatchDocuments(ctx context.Context, tenantID u
 	return views, nil
 }
 
-// GetBatch returns one batch owned by the tenant.
-func (s *universalDocService) GetBatch(ctx context.Context, tenantID uint64, batchID string) (*types.UniversalDocBatch, error) {
-	batch, err := s.repo.GetBatchByIDAndTenant(ctx, batchID, tenantID)
+// ResolveKnowledgeAccess is the middleware/lookup fallback for documents in a
+// hidden universal KB. It returns the effective (batch owner) tenant and the
+// caller's highest permission on a bound target KB.
+func (s *universalDocService) ResolveKnowledgeAccess(
+	ctx context.Context, caller types.Caller, knowledge *types.Knowledge,
+	kb *types.KnowledgeBase, required types.OrgMemberRole,
+) (uint64, types.OrgMemberRole, error) {
+	grant, err := access.ResolveUniversalKnowledge(
+		ctx, access.KBRequest{Caller: caller}, knowledge, kb, required,
+		s.repo, s.kbService, s.kbShareService,
+	)
 	if err != nil {
-		return nil, apperrors.NewNotFoundError("universal document batch not found")
+		return 0, "", err
 	}
-	return batch, nil
+	return grant.EffectiveTenantID, grant.Permission, nil
 }
+
 
 // ResolveBoundKnowledgeIDs groups bound universal documents by their source
 // tenant. Each tenant's vectors live in that tenant's hidden KB, so callers

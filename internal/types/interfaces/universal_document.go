@@ -49,7 +49,7 @@ type UniversalDocRepository interface {
 
 // UniversalDocService manages universal-document batches and their bindings.
 type UniversalDocService interface {
-	ListBatches(ctx context.Context, tenantID uint64) ([]*types.UniversalDocBatchView, error)
+	ListBatches(ctx context.Context, caller types.Caller) ([]*types.UniversalDocBatchView, error)
 	CreateFileBatch(ctx context.Context, tenantID uint64, creatorID string, file *multipart.FileHeader, customFileName string) (*types.UniversalDocBatch, error)
 	CreateFolderBatch(ctx context.Context, tenantID uint64, creatorID string, files []*multipart.FileHeader, relativePaths []string, folderName string) (*types.UniversalDocBatch, error)
 	SetBindings(ctx context.Context, tenantID uint64, batchID string, targetKBIDs []string) error
@@ -58,10 +58,13 @@ type UniversalDocService interface {
 	// KB id and the knowledge IDs bound to the given (already authorized)
 	// target KBs.
 	ResolveBoundKnowledgeIDs(ctx context.Context, targetKBIDs []string) (*types.UniversalDocResolve, error)
-	// ListBatchDocuments returns the documents inside one batch so the UI can
-	// preview them through the same knowledge detail/chunk endpoints the KB
-	// list uses.
-	ListBatchDocuments(ctx context.Context, tenantID uint64, batchID string) ([]*types.UniversalDocDocumentView, error)
-	// GetBatch returns one batch owned by the tenant, or a not-found error.
-	GetBatch(ctx context.Context, tenantID uint64, batchID string) (*types.UniversalDocBatch, error)
+	// ListBatchDocuments returns the documents inside one visible batch.
+	ListBatchDocuments(ctx context.Context, caller types.Caller, batchID string) ([]*types.UniversalDocDocumentView, error)
+	// GetVisibleBatch returns one batch the caller may read: own batches grant
+	// admin, foreign batches grant the best effective permission on their
+	// bound target KBs. Invisible foreign batches are reported as not found.
+	GetVisibleBatch(ctx context.Context, caller types.Caller, batchID string) (*types.UniversalDocBatch, types.OrgMemberRole, error)
+	// ResolveKnowledgeAccess is the fallback used by route guards and batch
+	// access for documents stored in a hidden universal KB.
+	ResolveKnowledgeAccess(ctx context.Context, caller types.Caller, knowledge *types.Knowledge, kb *types.KnowledgeBase, required types.OrgMemberRole) (uint64, types.OrgMemberRole, error)
 }

@@ -36,13 +36,23 @@ type UniversalDocHandler struct {
 	// original stored files of the hidden universal KB the same way the
 	// knowledge-base batch download does.
 	knowledgeService interfaces.KnowledgeService
+	// userSvc / tenantService fill creator, uploader and owner-workspace names
+	// on list responses; both are optional (nil leaves the names empty).
+	userSvc       interfaces.UserService
+	tenantService interfaces.TenantService
 }
 
 // NewUniversalDocHandler constructs a UniversalDocHandler.
 func NewUniversalDocHandler(
-	svc interfaces.UniversalDocService, knowledgeService interfaces.KnowledgeService,
+	svc interfaces.UniversalDocService,
+	knowledgeService interfaces.KnowledgeService,
+	userSvc interfaces.UserService,
+	tenantService interfaces.TenantService,
 ) *UniversalDocHandler {
-	return &UniversalDocHandler{svc: svc, knowledgeService: knowledgeService}
+	return &UniversalDocHandler{
+		svc: svc, knowledgeService: knowledgeService,
+		userSvc: userSvc, tenantService: tenantService,
+	}
 }
 
 func (h *UniversalDocHandler) tenantID(c *gin.Context) uint64 {
@@ -60,24 +70,131 @@ func (h *UniversalDocHandler) ctx(c *gin.Context) context.Context {
 	return types.WithExecutionTenant(c.Request.Context(), h.tenantID(c))
 }
 
+// caller reconstructs the authenticated caller. Production middleware stores
+// it on the request context; direct handler tests only seed gin keys, so fall
+// back to those.
+func (h *UniversalDocHandler) caller(c *gin.Context) types.Caller {
+	caller := types.CallerFromContext(c.Request.Context())
+	if caller.TenantID == 0 {
+		caller.TenantID = h.tenantID(c)
+	}
+	if caller.UserID == "" {
+		caller.UserID = h.userID(c)
+	}
+	return caller.Normalize()
+}
+
 func (h *UniversalDocHandler) ListBatches(c *gin.Context) {
-	views, err := h.svc.ListBatches(h.ctx(c), h.tenantID(c))
+	ctx := h.ctx(c)
+	views, err := h.svc.ListBatches(ctx, h.caller(c))
 	if err != nil {
 		_ = c.Error(err)
 		return
 	}
+	h.fillBatchNames(ctx, views)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": views})
 }
 
-// ListBatchDocuments returns the documents of one batch so the UI can preview
-// them through the same knowledge endpoints as the knowledge-base list.
+// ListBatchDocuments returns the documents of one visible batch so the UI can
+// preview them through the same knowledge endpoints as the knowledge-base
+// list.
 func (h *UniversalDocHandler) ListBatchDocuments(c *gin.Context) {
-	docs, err := h.svc.ListBatchDocuments(h.ctx(c), h.tenantID(c), c.Param("batchId"))
+	ctx := h.ctx(c)
+	docs, err := h.svc.ListBatchDocuments(ctx, h.caller(c), c.Param("batchId"))
 	if err != nil {
 		_ = c.Error(err)
 		return
 	}
+	h.fillDocumentUploaders(ctx, docs)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": docs})
+}
+
+// resolveUserNames batch-fetches user display names; failures are logged and
+// left empty so lists stay usable.
+func (h *UniversalDocHandler) resolveUserNames(ctx context.Context, ids []string) map[string]*types.User {
+	users := map[string]*types.User{}
+	if h.userSvc == nil || len(ids) == 0 {
+		return users
+	}
+	resolved, err := h.userSvc.GetUsersByIDs(ctx, ids)
+	if err != nil {
+		logger.Warnf(ctx, "resolve universal doc user names failed: %v", err)
+		return users
+	}
+	return resolved
+}
+
+// fillBatchNames attaches creator and owner-workspace display names. It only
+// runs on batches the caller could already read, so the names are never an
+// information leak beyond the batch's visibility.
+func (h *UniversalDocHandler) fillBatchNames(ctx context.Context, views []*types.UniversalDocBatchView) {
+	if len(views) == 0 {
+		return
+	}
+	userIDs := make([]string, 0, len(views))
+	userSeen := map[string]bool{}
+	tenantIDs := make([]uint64, 0, len(views))
+	tenantSeen := map[uint64]bool{}
+	for _, view := range views {
+		if view == nil {
+			continue
+		}
+		if view.CreatorID != "" && !userSeen[view.CreatorID] {
+			userSeen[view.CreatorID] = true
+			userIDs = append(userIDs, view.CreatorID)
+		}
+		if view.OwnerTenantID != 0 && !tenantSeen[view.OwnerTenantID] {
+			tenantSeen[view.OwnerTenantID] = true
+			tenantIDs = append(tenantIDs, view.OwnerTenantID)
+		}
+	}
+	users := h.resolveUserNames(ctx, userIDs)
+	tenants := map[uint64]*types.Tenant{}
+	if h.tenantService != nil && len(tenantIDs) > 0 {
+		resolved, err := h.tenantService.GetTenantsByIDs(ctx, tenantIDs)
+		if err != nil {
+			logger.Warnf(ctx, "resolve universal doc owner workspaces failed: %v", err)
+		} else {
+			tenants = resolved
+		}
+	}
+	for _, view := range views {
+		if view == nil {
+			continue
+		}
+		if u := users[view.CreatorID]; u != nil {
+			view.CreatorName = u.Username
+		}
+		if tenant := tenants[view.OwnerTenantID]; tenant != nil {
+			view.OwnerTenantName = tenant.Name
+		}
+	}
+}
+
+func (h *UniversalDocHandler) fillDocumentUploaders(
+	ctx context.Context, docs []*types.UniversalDocDocumentView,
+) {
+	if len(docs) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(docs))
+	seen := map[string]bool{}
+	for _, doc := range docs {
+		if doc == nil || doc.UploaderID == "" || seen[doc.UploaderID] {
+			continue
+		}
+		seen[doc.UploaderID] = true
+		ids = append(ids, doc.UploaderID)
+	}
+	users := h.resolveUserNames(ctx, ids)
+	for _, doc := range docs {
+		if doc == nil {
+			continue
+		}
+		if u := users[doc.UploaderID]; u != nil {
+			doc.UploaderName = u.Username
+		}
+	}
 }
 
 func (h *UniversalDocHandler) UploadFile(c *gin.Context) {
@@ -185,15 +302,22 @@ func (h *UniversalDocHandler) UploadFolder(c *gin.Context) {
 // 本空间 download exactly.
 func (h *UniversalDocHandler) DownloadBatch(c *gin.Context) {
 	ctx := h.ctx(c)
-	tenantID := h.tenantID(c)
+	caller := h.caller(c)
 	batchID := c.Param("batchId")
 
-	batch, err := h.svc.GetBatch(ctx, tenantID, batchID)
+	batch, permission, err := h.svc.GetVisibleBatch(ctx, caller, batchID)
 	if err != nil {
 		_ = c.Error(err)
 		return
 	}
-	docs, err := h.svc.ListBatchDocuments(ctx, tenantID, batchID)
+	// Original-file download stays editor-level even for published batches;
+	// viewers preview through the knowledge endpoints instead.
+	if batch.TenantID != caller.TenantID &&
+		(!permission.IsValid() || !permission.HasPermission(types.OrgRoleEditor)) {
+		_ = c.Error(errors.NewForbiddenError("Permission denied to download this universal document"))
+		return
+	}
+	docs, err := h.svc.ListBatchDocuments(ctx, caller, batchID)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -229,7 +353,8 @@ func (h *UniversalDocHandler) DownloadBatch(c *gin.Context) {
 		_ = os.Remove(archivePath)
 	}()
 	if err := writeKnowledgeDownloadArchive(
-		ctx, archive, entries, h.knowledgeService.GetKnowledgeFile, maxBatchDownloadBytes,
+		types.WithExecutionTenant(ctx, batch.TenantID),
+		archive, entries, h.knowledgeService.GetKnowledgeFile, maxBatchDownloadBytes,
 	); err != nil {
 		mapped := mapKnowledgeDownloadError(err)
 		if appErr, ok := errors.IsAppError(mapped); !ok || appErr.HTTPCode >= 500 {
