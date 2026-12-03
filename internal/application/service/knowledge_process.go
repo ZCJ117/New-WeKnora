@@ -372,12 +372,16 @@ func (s *knowledgeService) failKnowledgeAtEmbedding(
 
 // buildSplitterConfigFromChunking normalizes effective chunking settings with
 // the shared chunker defaults.
-func buildSplitterConfigFromChunking(cc types.ChunkingConfig) chunker.SplitterConfig {
+func buildSplitterConfigFromChunking(cc types.ChunkingConfig, defaultStrategy string) chunker.SplitterConfig {
+	strategy := cc.Strategy
+	if strings.TrimSpace(strategy) == "" {
+		strategy = defaultStrategy
+	}
 	return chunker.NormalizeSplitterConfig(chunker.SplitterConfig{
 		ChunkSize:    cc.ChunkSize,
 		ChunkOverlap: cc.ChunkOverlap,
 		Separators:   cc.Separators,
-		Strategy:     cc.Strategy,
+		Strategy:     strategy,
 		TokenLimit:   cc.TokenLimit,
 		Languages:    cc.Languages,
 	})
@@ -4486,6 +4490,11 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 	// unbound extracted image renders broken for org-shared KB viewers (#3342).
 	s.bindStoredImages(ctx, knowledge, storedImages)
 
+	if s.config != nil && s.config.KnowledgeBase != nil &&
+		s.config.KnowledgeBase.CleanPageArtifacts {
+		convertResult.MarkdownContent = chunker.CleanPageArtifacts(convertResult.MarkdownContent)
+	}
+
 	var sourceIndex *sourceloc.Index
 	if convertResult != nil {
 		sourceIndex = buildSourceIndex(parsedMarkdown, sourceBlocks, convertResult.MarkdownContent, storedImages)
@@ -4493,7 +4502,12 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 
 	// Step 3: Split into chunks using Go chunker. Line endings and inline
 	// HTML tables were normalized before image resolution above.
-	chunkCfg := buildSplitterConfigFromChunking(eff.ChunkingConfig)
+	defaultStrategy := chunker.StrategyAuto
+	if s.config != nil && s.config.KnowledgeBase != nil &&
+		strings.TrimSpace(s.config.KnowledgeBase.ChunkingStrategy) != "" {
+		defaultStrategy = s.config.KnowledgeBase.ChunkingStrategy
+	}
+	chunkCfg := buildSplitterConfigFromChunking(eff.ChunkingConfig, defaultStrategy)
 	chunkStarted := time.Now()
 
 	multimodalImages := imagesForMultimodal(storedImages)

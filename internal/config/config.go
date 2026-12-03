@@ -263,6 +263,8 @@ type KnowledgeBaseConfig struct {
 	KeepSeparator          bool                   `yaml:"keep_separator"   json:"keep_separator"`
 	ImageProcessing        *ImageProcessingConfig `yaml:"image_processing" json:"image_processing"`
 	DocumentProcessTimeout time.Duration          `yaml:"document_process_timeout"  json:"document_process_timeout"`
+	ChunkingStrategy       string                 `yaml:"chunking_strategy" json:"chunking_strategy"`
+	CleanPageArtifacts     bool                   `yaml:"clean_page_artifacts" json:"clean_page_artifacts"`
 	// DocReaderCallTimeout caps a single DocReader RPC. Without this the
 	// gRPC call inherits the asynq task context (whole DocumentProcessTimeout,
 	// default 2h+), so a hung docreader would block a worker for hours and

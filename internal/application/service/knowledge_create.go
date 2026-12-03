@@ -1447,7 +1447,12 @@ func (s *knowledgeService) triggerManualProcessing(ctx context.Context,
 	clean = docparser.NormalizeHTMLTables(clean)
 
 	// Manual content is markdown - chunk directly with Go chunker
-	chunkCfg := buildSplitterConfigFromChunking(eff.ChunkingConfig)
+	defaultStrategy := chunker.StrategyAuto
+	if s.config != nil && s.config.KnowledgeBase != nil &&
+		strings.TrimSpace(s.config.KnowledgeBase.ChunkingStrategy) != "" {
+		defaultStrategy = s.config.KnowledgeBase.ChunkingStrategy
+	}
+	chunkCfg := buildSplitterConfigFromChunking(eff.ChunkingConfig, defaultStrategy)
 
 	var parsed []types.ParsedChunk
 	multimodalImages := imagesForMultimodal(resolvedImages)

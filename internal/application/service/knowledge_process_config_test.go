@@ -145,7 +145,7 @@ func TestBuildSplitterConfigFromChunking_UsesEffectiveChunkingConfig(t *testing.
 		ChunkingConfig: &types.ChunkingConfig{ChunkSize: 1500, ChunkOverlap: 120, Strategy: "character"},
 	}
 	eff := ResolveProcessConfig(kb, overrides)
-	cfg := buildSplitterConfigFromChunking(eff.ChunkingConfig)
+	cfg := buildSplitterConfigFromChunking(eff.ChunkingConfig, chunker.StrategyAuto)
 
 	require.Equal(t, 1500, cfg.ChunkSize)
 	require.Equal(t, 120, cfg.ChunkOverlap)
@@ -651,7 +651,7 @@ func TestBuildSplitterConfigFromChunking_PreservesWikiOnlyZeroOverlap(t *testing
 		ChunkingConfig: types.ChunkingConfig{ChunkSize: 2048, ChunkOverlap: 0},
 	}
 	eff := ResolveProcessConfig(kb, nil)
-	cfg := buildSplitterConfigFromChunking(eff.ChunkingConfig)
+	cfg := buildSplitterConfigFromChunking(eff.ChunkingConfig, chunker.StrategyAuto)
 
 	require.Equal(t, 2048, cfg.ChunkSize)
 	require.Equal(t, 0, cfg.ChunkOverlap)
