@@ -66,9 +66,10 @@ func TestPluginRerankRecordsDiagnostics(t *testing.T) {
 	}
 }
 
-// An all-rejecting rerank ends the search with ErrSearchNothing, and the
-// diagnostics say why so the knowledge-search API can explain the empty
-// result instead of returning a bare [].
+// An all-rejecting rerank keeps the strongest positive-scoring candidates as
+// a weak-relevance subset instead of ending the search with ErrSearchNothing,
+// and the diagnostics say why so the knowledge-search API can explain the
+// reduced result instead of returning a bare [].
 func TestPluginRerankExplainsEmptyResult(t *testing.T) {
 	plugin := &PluginRerank{modelService: &rerankOnlyModelService{
 		reranker: &fixedReranker{scores: []float64{0.05, 0.1}},
@@ -76,11 +77,14 @@ func TestPluginRerankExplainsEmptyResult(t *testing.T) {
 	cm := rerankChatManage(0.3)
 
 	err := plugin.OnEvent(context.Background(), types.CHUNK_RERANK, cm, func() *PluginError { return nil })
-	if err != ErrSearchNothing {
-		t.Fatalf("expected ErrSearchNothing, got %v", err)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if len(cm.RerankResult) != 2 || cm.RerankResult[0].ID != "c2" || cm.RerankResult[1].ID != "c1" {
+		t.Fatalf("rerank result = %+v", cm.RerankResult)
 	}
 	d := cm.RerankDiagnostics
-	if d == nil || d.Outcome != types.RerankOutcomeAllBelowThreshold || d.TopScore != 0.1 || d.CandidateCount != 2 {
+	if d == nil || d.Outcome != types.RerankOutcomeAllBelowThresholdKept || d.TopScore != 0.1 || d.CandidateCount != 2 {
 		t.Fatalf("diagnostics = %+v", d)
 	}
 }

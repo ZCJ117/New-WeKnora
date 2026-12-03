@@ -112,6 +112,7 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 		MaxCandidates:    max(reranking.DefaultMaxCandidates, chatManage.RerankTopK),
 		FallbackMinScore: reranking.FallbackMinScore(chatManage.SearchTargets.HasRecallThresholdOverride()),
 		ImageKeepScore:   reranking.ImageKeepScoreFor(chatManage.VectorThreshold),
+		FallbackKeepTop:  5,
 	}
 	if p.kbService != nil {
 		opts.LoadImage = p.kbService.ReadChunkImage

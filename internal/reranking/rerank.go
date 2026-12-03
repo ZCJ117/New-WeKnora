@@ -81,6 +81,12 @@ type Options struct {
 	// out; the vector can. Callers pass the text vector threshold or more.
 	// Kept results ride outside TopK; see types.MetadataKeptBy.
 	ImageKeepScore float64
+	// FallbackKeepTop, when positive, keeps up to that many positive-scoring
+	// candidates when every score falls below every threshold (including the
+	// degraded one and the top-1 fallback). This trades an empty result and
+	// ErrSearchNothing for a weak-relevance context set; callers that omit it
+	// keep the old empty-result behaviour.
+	FallbackKeepTop int
 }
 
 // Result is the outcome of a rerank run.
@@ -298,6 +304,23 @@ func applyThreshold(
 		threshold = math.Max(threshold*degradeFactor, degradeFloor)
 		if passing := filterScores(scores, threshold); len(passing) > 0 {
 			return passing, types.RerankOutcomeThresholdDegraded, threshold
+		}
+	}
+	if opts.FallbackKeepTop > 0 {
+		positive := make([]rerank.RankResult, 0, len(scores))
+		for _, s := range scores {
+			if s.RelevanceScore > 0 {
+				positive = append(positive, s)
+			}
+		}
+		if len(positive) > 0 {
+			sort.SliceStable(positive, func(i, j int) bool {
+				return positive[i].RelevanceScore > positive[j].RelevanceScore
+			})
+			if len(positive) > opts.FallbackKeepTop {
+				positive = positive[:opts.FallbackKeepTop]
+			}
+			return positive, types.RerankOutcomeAllBelowThresholdKept, threshold
 		}
 	}
 	if top, ok := bestScore(scores); ok && top.RelevanceScore >= opts.FallbackMinScore {

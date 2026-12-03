@@ -56,6 +56,10 @@ const (
 	// RerankOutcomeAllBelowThreshold means the model rejected every candidate
 	// and the result is empty.
 	RerankOutcomeAllBelowThreshold RerankOutcome = "all_below_threshold"
+	// RerankOutcomeAllBelowThresholdKept means the model rejected every
+	// candidate, so the strongest positive-scoring candidates were kept as a
+	// weak-relevance subset instead of returning nothing.
+	RerankOutcomeAllBelowThresholdKept RerankOutcome = "all_below_threshold_kept"
 	// RerankOutcomeModelError means the rerank call failed and the retrieval
 	// order was returned instead.
 	RerankOutcomeModelError RerankOutcome = "model_error"
