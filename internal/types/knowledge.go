@@ -220,6 +220,9 @@ type Knowledge struct {
 	Source string `json:"source"             gorm:"type:varchar(2048)" extensions:"x-agent"`
 	// Channel indicates through which channel the knowledge was ingested (web, api, browser_extension, wechat, etc.)
 	Channel string `json:"channel"            gorm:"type:varchar(50);default:'web'" extensions:"x-agent"`
+	// UploaderID is the authenticated user that created this entry. Empty for
+	// sync/IM ingestion and rows created before this column existed.
+	UploaderID string `json:"uploader_id" gorm:"column:uploader_id;type:varchar(36);index"`
 	// Parse status of the knowledge
 	ParseStatus string `json:"parse_status" extensions:"x-agent"`
 	// PendingSubtasksCount is the outstanding enrichment subtask count
@@ -287,6 +290,9 @@ type Knowledge struct {
 	DeletedAt gorm.DeletedAt `json:"deleted_at"         gorm:"index"`
 	// Knowledge base name (not stored in database, populated on query)
 	KnowledgeBaseName string `json:"knowledge_base_name" gorm:"-" extensions:"x-agent"`
+	// UploaderName is the resolved display name of UploaderID; populated by
+	// read endpoints, never persisted.
+	UploaderName string `json:"uploader_name,omitempty" gorm:"-"`
 	// Most recent processing progress (row or span write) for an in-flight
 	// row, so clients can tell a slow stage from a stalled one. Not stored.
 	LastActivityAt *time.Time `json:"last_activity_at,omitempty" gorm:"-" extensions:"x-agent"`

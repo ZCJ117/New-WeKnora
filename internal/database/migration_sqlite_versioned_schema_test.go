@@ -63,6 +63,7 @@ var versionedSQLiteColumns = map[string][]string{
 	"knowledges": {
 		"pending_subtasks_count", "profile", // 000056, 000101
 		"lifecycle_status", "valid_from", "valid_to", "superseded_by", "lifecycle_note", // 000054
+		"uploader_id", // 000057
 	},
 	"knowledge_bases": {"profile_config", "generated_profile"}, // 000101
 	// 000034/085/097/105/119
@@ -92,7 +93,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 56
+const expectedSQLiteMigrationVersion = 57
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

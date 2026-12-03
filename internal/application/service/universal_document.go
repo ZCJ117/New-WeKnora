@@ -254,13 +254,27 @@ func (s *universalDocService) adoptOrphanKnowledge(
 	if err != nil || referenced {
 		return false, err
 	}
+	updates := map[string]interface{}{}
 	if existing.FolderPath != newFolderPath {
+		updates["folder_path"] = newFolderPath
+	}
+	// Adopting an interrupted upload makes the retrying user the uploader, so
+	// the batch and its files agree on who uploaded them.
+	if uploaderID := uploaderIDFromContext(ctx); uploaderID != "" && existing.UploaderID != uploaderID {
+		updates["uploader_id"] = uploaderID
+	}
+	if len(updates) > 0 {
 		if err := s.db.WithContext(ctx).Model(&types.Knowledge{}).
 			Where("id = ?", existing.ID).
-			Update("folder_path", newFolderPath).Error; err != nil {
+			Updates(updates).Error; err != nil {
 			return false, fmt.Errorf("claim universal doc %s: %w", existing.ID, err)
 		}
-		existing.FolderPath = newFolderPath
+		if v, ok := updates["folder_path"].(string); ok {
+			existing.FolderPath = v
+		}
+		if v, ok := updates["uploader_id"].(string); ok {
+			existing.UploaderID = v
+		}
 	}
 	return true, nil
 }
