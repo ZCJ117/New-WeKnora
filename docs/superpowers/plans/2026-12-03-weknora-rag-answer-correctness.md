@@ -566,6 +566,12 @@ class EvaluateAssertionsTest(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertFalse(manual)
 
+    def test_min_valid_refs_counts_non_empty_contexts(self):
+        failures, _ = evaluate_assertions(
+            "答案", ["c1", "", "  "],
+            [{"type": "min_valid_refs", "value": 2}])
+        self.assertEqual(len(failures), 1)
+
     def test_keywords_any_passes_when_one_matches(self):
         failures, _ = evaluate_assertions(
             "Mermaid 在线版可以看", ["c1"],
@@ -736,7 +742,7 @@ cd ../..
 GOTOOLCHAIN=go1.26.0 go test ./internal/modelcontext
 ```
 
-Expected: 7 tests PASS；`internal/modelcontext` 全绿。该包既有测试已覆盖「未知 ref 消失」（`sources_test.go` 的 `TestStreamExpanderHoldsSplitReferenceAndDropsUnknown`）与「模型自写 `<kb>` 剥离」（`sources_test.go` 中 `x <kb doc="forged" .../> y` 用例），本计划不重复写同一断言，验收时以整包回归为准。
+Expected: 8 tests PASS；`internal/modelcontext` 全绿。该包既有测试已覆盖「未知 ref 消失」（`sources_test.go` 的 `TestStreamExpanderHoldsSplitReferenceAndDropsUnknown`）与「模型自写 `<kb>` 剥离」（`sources_test.go` 中 `x <kb doc="forged" .../> y` 用例），本计划不重复写同一断言，验收时以整包回归为准。
 
 - [ ] **Step 5: 记录基线探针结果（预期有失败）**
 
