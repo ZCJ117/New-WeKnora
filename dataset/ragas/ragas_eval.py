@@ -100,6 +100,47 @@ def judge_config():
     return JUDGE_DEEPSEEK if JUDGE_DEEPSEEK["api_key"] else JUDGE_GLM
 
 
+METRIC_COLS = [
+    "faithfulness", "answer_relevancy", "context_precision",
+    "context_recall", "answer_correctness",
+]
+
+
+def _is_missing(value):
+    if value is None:
+        return True
+    if isinstance(value, float) and value != value:
+        return True
+    return isinstance(value, str) and value.strip().lower() in {"", "nan"}
+
+
+def merge_missing(primary_rows, fallback_rows, metrics=METRIC_COLS):
+    """Fill only NaN metric cells of primary rows from fallback rows (by question)."""
+    by_question = {str(r.get("user_input", "")): r for r in fallback_rows}
+    filled = 0
+    for row in primary_rows:
+        other = by_question.get(str(row.get("user_input", "")))
+        if other is None:
+            continue
+        filled_here = []
+        for metric in metrics:
+            if _is_missing(row.get(metric)) and not _is_missing(other.get(metric)):
+                row[metric] = other[metric]
+                filled_here.append(metric)
+                filled += 1
+        if filled_here:
+            row["fallback_filled"] = ",".join(filled_here)
+    return primary_rows, filled
+
+
+def other_judge_config():
+    """Return the backup judge, or None when the other key is not configured."""
+    primary = judge_config()
+    if primary["base_url"] == JUDGE_GLM["base_url"]:
+        return JUDGE_DEEPSEEK if JUDGE_DEEPSEEK["api_key"] else None
+    return JUDGE_GLM if JUDGE_GLM["api_key"] else None
+
+
 def login():
     if not EMAIL or not PASSWORD:
         sys.exit("请先在脚本顶部填写 EMAIL / PASSWORD")
@@ -247,7 +288,8 @@ def cmd_ask():
 
 
 def cmd_score():
-    """③ RAGAS 五项指标打分"""
+    """③ RAGAS 五项指标打分（主裁判 + NaN 兜底 + 归档）"""
+    import pandas as pd
     from datasets import Dataset
     from langchain_openai import ChatOpenAI, OpenAIEmbeddings
     from ragas import evaluate
@@ -255,44 +297,61 @@ def cmd_score():
     from ragas.llms import LangchainLLMWrapper
     from ragas.metrics import (AnswerCorrectness, AnswerRelevancy, ContextPrecision,
                                ContextRecall, Faithfulness)
+    from ragas.run_config import RunConfig
 
     with open(results_path(), encoding="utf-8") as f:
         rows = [json.loads(line) for line in f if line.strip()]
-    for row in rows:
-        row["response"] = clean_answer_text(row.get("response") or "")
     if not rows:
         sys.exit(f"{results_path()} 为空，请先运行 ask")
+    for row in rows:
+        row["response"] = clean_answer_text(row.get("response") or "")
 
     ds = Dataset.from_list([{
         "user_input": r["user_input"], "response": r["response"],
         "retrieved_contexts": r["retrieved_contexts"], "reference": r["reference"],
     } for r in rows])
 
-    j = judge_config()
-    print(f"裁判模型: {j['model']} ({j['base_url']})")
-    judge_llm = LangchainLLMWrapper(ChatOpenAI(
-        model=j["model"], base_url=j["base_url"], api_key=j["api_key"],
-        temperature=0, max_tokens=8192))
-    judge_emb = LangchainEmbeddingsWrapper(OpenAIEmbeddings(
-        model=EMB["model"], base_url=EMB["base_url"], api_key=EMB["api_key"],
-        check_embedding_ctx_length=False))
+    metrics = lambda: [Faithfulness(), AnswerRelevancy(strictness=1), ContextPrecision(),
+                       ContextRecall(), AnswerCorrectness()]
 
-    from ragas.run_config import RunConfig
-
-    result = evaluate(
-        ds,
+    def run(dataset, cfg):
         # strictness=1: DeepSeek 不支持 n>1，默认 strictness=3 会偶发 400 错误
-        metrics=[Faithfulness(), AnswerRelevancy(strictness=1), ContextPrecision(),
-                 ContextRecall(), AnswerCorrectness()],
-        llm=judge_llm, embeddings=judge_emb,
-        raise_exceptions=False,  # 单题失败跳过，不中止整轮
-        # deepseek-flash 是推理模型、响应慢，默认 180 秒超时太紧（context_precision 会全部超时）
-        run_config=RunConfig(timeout=600, max_retries=3, max_workers=8),
-    )
-    print(result)
-    df = result.to_pandas()
-    df.to_csv(report_path(), index=False, encoding="utf-8-sig")
+        llm = LangchainLLMWrapper(ChatOpenAI(
+            model=cfg["model"], base_url=cfg["base_url"], api_key=cfg["api_key"],
+            temperature=0, max_tokens=8192))
+        emb = LangchainEmbeddingsWrapper(OpenAIEmbeddings(
+            model=EMB["model"], base_url=EMB["base_url"], api_key=EMB["api_key"],
+            check_embedding_ctx_length=False))
+        return evaluate(
+            dataset, metrics=metrics(), llm=llm, embeddings=emb,
+            raise_exceptions=False,  # 单题失败跳过，不中止整轮
+            # deepseek-flash 是推理模型、响应慢，默认 180 秒超时太紧（context_precision 会全部超时）
+            run_config=RunConfig(timeout=600, max_retries=3, max_workers=8),
+        ).to_pandas()
+
+    primary_cfg = judge_config()
+    print(f"主裁判: {primary_cfg['model']} ({primary_cfg['base_url']})")
+    df = run(ds, primary_cfg)
+
+    backup_cfg = other_judge_config()
+    missing = df[df[METRIC_COLS].isna().any(axis=1)]
+    if len(missing) > 0 and backup_cfg is not None:
+        print(f"NaN 兜底：{len(missing)} 题改用备用裁判 {backup_cfg['model']}")
+        subset = Dataset.from_pandas(
+            missing[["user_input", "response", "retrieved_contexts", "reference"]]
+            .reset_index(drop=True)
+        )
+        fb_df = run(subset, backup_cfg)
+        merged, filled = merge_missing(df.to_dict("records"), fb_df.to_dict("records"))
+        df = pd.DataFrame(merged)
+        fallback_csv = report_path().replace(".csv", "-fallback.csv")
+        fb_df.to_csv(fallback_csv, index=False, encoding="utf-8-sig")
+        print(f"备用裁判填充 {filled} 个指标单元格，明细 -> {fallback_csv}")
+    elif len(missing) > 0:
+        print(f"仍有 {len(missing)} 题缺失指标，且没有备用裁判 key；按 NaN 单列")
+
     print(df.mean(numeric_only=True))
+    df.to_csv(report_path(), index=False, encoding="utf-8-sig")
     print(f"每题明细 -> {report_path()}")
 
 
