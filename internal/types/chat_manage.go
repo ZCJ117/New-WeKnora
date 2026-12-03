@@ -261,11 +261,16 @@ type ChatManage struct {
 // run the retrieval stages (search, rerank, merge, etc.).
 // For IntentWebSearch, retrieval is only needed if web search is enabled;
 // otherwise the intent prompt (intent_prompts.yaml "web_search") tells the
-// user web search is unavailable. All other intents delegate to
-// QueryIntent.NeedsKBRetrieval().
+// user web search is unavailable. Other intents delegate to
+// QueryIntent.NeedsKBRetrieval(), except that bound universal documents force
+// retrieval: the user bound them so answers can draw on them, and skipping
+// the search would silently ignore that content.
 func (c *ChatManage) NeedsRetrieval() bool {
 	if c.Intent == IntentWebSearch {
 		return c.WebSearchEnabled
+	}
+	if c.SearchTargets.HasUniversalDocs() {
+		return true
 	}
 	return c.Intent.NeedsKBRetrieval()
 }

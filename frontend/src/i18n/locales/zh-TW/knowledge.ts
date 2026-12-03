@@ -10,7 +10,14 @@ export default {
     empty: '還沒有通用文件，點擊右上角「新增通用文件」開始上傳。',
     uploaded: '上傳成功，請選擇生效的知識庫',
     docCount: '{count} 個文件',
-    boundCount: '已綁定 {count} 個知識庫'
+    boundCount: '已綁定 {count} 個知識庫',
+    unbound: '未綁定知識庫',
+    backToAll: '返回全部',
+    folderEmpty: '這個資料夾裡還沒有文件。',
+    emptyBatch: '該文件尚未就緒，暫時無法預覽。',
+    download: '下載',
+    downloadFailed: '下載失敗',
+    uploadedSkipped: '上傳成功，已略過 {count} 個重複檔案'
   },
   upload: {
     uploadDocument: '上傳文件',

@@ -11,6 +11,13 @@ export default {
     uploaded: 'Uploaded. Choose the knowledge bases to bind.',
     docCount: '{count} docs',
     boundCount: 'Bound to {count} KBs',
+    unbound: 'not bound',
+    backToAll: 'Back to all',
+    folderEmpty: 'This folder has no documents yet.',
+    emptyBatch: 'This document is not ready to preview yet.',
+    download: 'Download',
+    downloadFailed: 'Download failed',
+    uploadedSkipped: 'Uploaded. {count} duplicate files were skipped.',
   },
   upload: {
     uploadDocument: 'Upload Document',

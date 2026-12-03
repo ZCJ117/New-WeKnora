@@ -54,6 +54,9 @@ func TestBuildSearchTargets_InjectsBoundUniversalDocs(t *testing.T) {
 			scoped++
 			assert.Equal(t, "ukb", tg.KnowledgeBaseID) // hidden KB carries the embedding model
 			assert.ElementsMatch(t, []string{"ud1", "ud2"}, tg.KnowledgeIDs)
+			// The target must record which user KB it serves so agent tools can
+			// retain it when the model narrows the search to that KB.
+			assert.Equal(t, map[string][]string{"kb1": {"ud1", "ud2"}}, tg.UniversalDocsByKB)
 		}
 	}
 	assert.Equal(t, 1, full)

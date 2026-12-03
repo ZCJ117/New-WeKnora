@@ -11,6 +11,13 @@ export default {
     uploaded: '上传成功，请选择生效的知识库',
     docCount: '{count} 个文档',
     boundCount: '已绑定 {count} 个知识库',
+    unbound: '未绑定知识库',
+    backToAll: '返回全部',
+    folderEmpty: '这个文件夹里还没有文档。',
+    emptyBatch: '该文档还未就绪，暂时无法预览。',
+    download: '下载',
+    downloadFailed: '下载失败',
+    uploadedSkipped: '上传成功，已跳过 {count} 个重复文件',
   },
   upload: {
     uploadDocument: '上传文档',

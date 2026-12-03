@@ -39,19 +39,6 @@
               <p class="form-tip">{{ $t('knowledgeEditor.basic.typeDescription') }}</p>
             </div>
 
-            <!-- 所属项目：决定检索作用域，通用 KB 在所有项目可见 -->
-            <div class="form-item">
-              <label class="form-label">{{ $t('knowledgeEditor.basic.projectLabel') }}</label>
-              <t-select
-                v-model="formData.project_id"
-                :options="projectOptions"
-                :placeholder="$t('project.universal')"
-                clearable
-                data-guide="kb-create-project"
-              />
-              <p class="form-tip">{{ $t('knowledgeEditor.basic.projectDesc') }}</p>
-            </div>
-
             <!-- 索引策略 (紧跟类型选择) -->
             <div v-if="!isFAQ" class="form-item">
               <label class="form-label required">{{ $t('knowledgeEditor.indexing.title') }}</label>
@@ -675,7 +662,6 @@ import { useChatResourcesStore } from '@/stores/chatResources'
 import { selectInitialModelId } from '@/utils/modelDefaults'
 import { copyWithToast } from '@/utils/clipboard'
 import { useEditorResourcesStore } from '@/stores/editorResources'
-import { useProjectStore } from '@/stores/project'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import KBModelConfig from './settings/KBModelConfig.vue'
@@ -697,11 +683,7 @@ const uiStore = useUIStore()
 const authStore = useAuthStore()
 const chatResources = useChatResourcesStore()
 const editorResources = useEditorResourcesStore()
-const projectStore = useProjectStore()
 const { t, te } = useI18n()
-
-// 所属项目下拉：空表示通用（无项目），选项来自项目 store。
-const projectOptions = computed(() => projectStore.projects.map((p) => ({ label: p.name, value: p.id })))
 
 // The attribute panel and the OCR conditions are both rendered from the
 // registry, in the operator's language: the registry supplies the wording and

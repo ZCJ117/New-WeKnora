@@ -30,23 +30,50 @@ func TestQueryIntentNeedsKBRetrieval(t *testing.T) {
 }
 
 func TestChatManageNeedsRetrieval(t *testing.T) {
+	universalTarget := &SearchTarget{
+		Type:              SearchTargetTypeKnowledge,
+		KnowledgeBaseID:   "hidden-kb",
+		UniversalDocsByKB: map[string][]string{"kb1": {"ud1"}},
+	}
 	tests := []struct {
 		name             string
 		intent           QueryIntent
 		webSearchEnabled bool
+		searchTargets    SearchTargets
 		want             bool
 	}{
 		{name: "knowledge base search", intent: IntentKBSearch, want: true},
 		{name: "summarize", intent: IntentSummarize, want: false},
 		{name: "web search enabled", intent: IntentWebSearch, webSearchEnabled: true, want: true},
 		{name: "web search disabled", intent: IntentWebSearch, webSearchEnabled: false, want: false},
+		{
+			name:          "chitchat with bound universal docs still retrieves",
+			intent:        IntentChitchat,
+			searchTargets: SearchTargets{universalTarget},
+			want:          true,
+		},
+		{
+			name:          "greeting with bound universal docs still retrieves",
+			intent:        IntentGreeting,
+			searchTargets: SearchTargets{universalTarget},
+			want:          true,
+		},
+		{
+			name:          "web search disabled stays off with universal docs",
+			intent:        IntentWebSearch,
+			searchTargets: SearchTargets{universalTarget},
+			want:          false,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			chat := &ChatManage{
-				PipelineRequest: PipelineRequest{WebSearchEnabled: tt.webSearchEnabled},
-				PipelineState:   PipelineState{Intent: tt.intent},
+				PipelineRequest: PipelineRequest{
+					WebSearchEnabled: tt.webSearchEnabled,
+					SearchTargets:    tt.searchTargets,
+				},
+				PipelineState: PipelineState{Intent: tt.intent},
 			}
 			if got := chat.NeedsRetrieval(); got != tt.want {
 				t.Errorf("NeedsRetrieval() = %t, want %t", got, tt.want)

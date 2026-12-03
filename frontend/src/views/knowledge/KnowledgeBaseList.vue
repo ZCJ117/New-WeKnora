@@ -26,18 +26,6 @@
       <ResourceListToolbar v-if="!authStore.isLiteMode" v-model="spaceSelection" v-model:query="keyword" :count-all="allKnowledgeBases"
       :count-mine="kbs.length" :count-by-org="effectiveSharedCountByOrg" :count-favorites="kbFavoritesCount"
       :count-recents="kbRecentsCount" />
-      <div v-if="!authStore.isLiteMode" class="project-filter-row">
-        <t-select
-          v-model="projectFilter"
-          :options="projectFilterOptions"
-          :placeholder="$t('project.filterAll')"
-          clearable
-          class="project-filter"
-          @change="onProjectFilterChange"
-        >
-          <template #prefixIcon><t-icon name="folder" size="16px" /></template>
-        </t-select>
-      </div>
       <div class="kb-list-main">
         <EmptyState v-if="keyword.trim() && !(loading || spaceKbsLoading) && visibleResultCount === 0" icon="search"
           :title="$t('common.noResult')">
@@ -806,26 +794,6 @@ const { scope: spaceSelection, creator: creatorFilter, query: keyword } = useLis
   defaultCreator: 'all',
 })
 
-// 项目筛选：'' = 全部项目（不过滤）；'__universal__' = 只看通用 KB；
-// 其它 = 该项目专属 KB + 通用 KB。筛选在服务端完成，避免项目专属 KB 串入。
-const projectFilter = ref<string>('')
-const projectFilterOptions = computed(() => [
-  { label: t('project.universal'), value: '__universal__' },
-  ...projectStore.projects.map((p) => ({ label: p.name, value: p.id })),
-])
-function projectScopeParams(): {
-  project_id?: string
-  include_universal?: boolean
-  universal_only?: boolean
-} {
-  if (projectFilter.value === '__universal__') return { universal_only: true }
-  if (projectFilter.value) return { project_id: projectFilter.value, include_universal: true }
-  return {}
-}
-function onProjectFilterChange() {
-  void fetchList(true)
-}
-
 // Per-user favorites + recents (localStorage-backed). isFavorite & touchRecent
 // are wired into card render and click handlers below. The tab counts live
 // next to the resolved lists below so they count the same entries the lists
@@ -1199,7 +1167,7 @@ const fetchList = (force = false) => {
   // them server-side; the segmented control is also hidden whenever the
   // user is browsing the shared / per-space scopes.
   return Promise.all([
-    chatResources.fetchKnowledgeBasesForList({ creator: creatorFilter.value, ...projectScopeParams() }, force).then(applyKbListData),
+    chatResources.fetchKnowledgeBasesForList({ creator: creatorFilter.value }, force).then(applyKbListData),
     orgStore.fetchSharedKnowledgeBases({ force }),
     orgStore.fetchOrganizations({ force }),
   ]).finally(() => { loading.value = false }).then(() => {
@@ -2005,15 +1973,6 @@ watch(keyword, () => { collapsedKbSections.value = new Set() })
   animation: highlightFlash 0.6s ease-in-out 3;
   border-color: var(--td-brand-color) !important;
   box-shadow: 0 0 12px color-mix(in srgb, var(--td-brand-color) 30%, transparent) !important;
-}
-
-// 项目筛选下拉：与工具栏搜索框同高，右对齐独占一行，避免挤压 tab。
-.project-filter-row {
-  display: flex;
-  justify-content: flex-end;
-  padding-bottom: var(--app-space-3);
-
-  .project-filter { width: 200px; max-width: 100%; }
 }
 
 // 删除确认对话框样式

@@ -30,6 +30,12 @@ type UniversalDocRepository interface {
 	// folder_path equals folderPrefix or lives under it. An empty folderPrefix
 	// never matches (there is no whole-KB fallback).
 	ListKnowledgeIDsByFolderPrefix(ctx context.Context, tenantID uint64, kbID string, folderPrefix string) ([]string, error)
+
+	// IsKnowledgeReferencedByBatch reports whether a knowledge row already
+	// belongs to a universal-doc batch — explicitly (file batch item) or by
+	// folder prefix (folder batch). Rows with no reference are orphans left
+	// behind by an interrupted upload and may be adopted by a retry.
+	IsKnowledgeReferencedByBatch(ctx context.Context, tenantID uint64, knowledgeID, folderRoot string) (bool, error)
 }
 
 // UniversalDocService manages universal-document batches and their bindings.
@@ -43,4 +49,10 @@ type UniversalDocService interface {
 	// target KB that has bound universal documents, the knowledge IDs to search
 	// alongside it.
 	ResolveBoundKnowledgeIDs(ctx context.Context, tenantID uint64, targetKBIDs []string) (*types.UniversalDocResolve, error)
+	// ListBatchDocuments returns the documents inside one batch so the UI can
+	// preview them through the same knowledge detail/chunk endpoints the KB
+	// list uses.
+	ListBatchDocuments(ctx context.Context, tenantID uint64, batchID string) ([]*types.UniversalDocDocumentView, error)
+	// GetBatch returns one batch owned by the tenant, or a not-found error.
+	GetBatch(ctx context.Context, tenantID uint64, batchID string) (*types.UniversalDocBatch, error)
 }

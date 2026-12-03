@@ -77,6 +77,9 @@ async function setup(t: TestContext, kbsByCall: any[][]) {
       fetchSharedKnowledgeBases: async () => {}, fetchOrganizations: async () => {},
       resourceCounts: undefined, getKBPermission: () => 'owner',
     }) },
+    '@/stores/project': { useProjectStore: () => vue.reactive({
+      projects: [], projectNameById: () => '', fetchProjects: async () => {},
+    }) },
     '@/api/organization': { listOrganizationSharedKnowledgeBases: async () => ({ success: true, data: [] }) },
     '@/utils/index': { formatStringDate: (d: Date) => d.toISOString().slice(0, 10) },
     '@/utils/resourceListSearch': { matchesResourceQuery: () => true },

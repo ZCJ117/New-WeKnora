@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -395,5 +396,97 @@ func TestFormatOutputPreservesChunkType(t *testing.T) {
 				t.Fatalf("text output lost chunk type %q: %s", chunkType, res.Output)
 			}
 		})
+	}
+}
+
+type recordedSearchCall struct {
+	kbID         string
+	knowledgeIDs []string
+}
+
+type recordingSearchKBService struct {
+	stubKnowledgeBaseService
+	mu    sync.Mutex
+	calls []recordedSearchCall
+}
+
+func (s *recordingSearchKBService) HybridSearch(
+	_ context.Context, kbID string, params types.SearchParams,
+) ([]*types.SearchResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, recordedSearchCall{
+		kbID:         kbID,
+		knowledgeIDs: append([]string(nil), params.KnowledgeIDs...),
+	})
+	return nil, nil
+}
+
+func TestNarrowUniversalTargetKeepsServingDocsOnly(t *testing.T) {
+	target := &types.SearchTarget{
+		Type: types.SearchTargetTypeKnowledge, KnowledgeBaseID: "universal-kb",
+		KnowledgeIDs:      []string{"a1", "b1", "b2"},
+		UniversalDocsByKB: map[string][]string{"kb-a": {"a1"}, "kb-b": {"b1", "b2"}},
+	}
+	narrowed := narrowUniversalTarget(target, map[string]bool{"kb-b": true})
+	if narrowed == nil || narrowed.KnowledgeBaseID != "universal-kb" {
+		t.Fatalf("narrowed target = %+v", narrowed)
+	}
+	if len(narrowed.KnowledgeIDs) != 2 || narrowed.KnowledgeIDs[0] != "b1" || narrowed.KnowledgeIDs[1] != "b2" {
+		t.Fatalf("narrowed knowledge IDs = %v", narrowed.KnowledgeIDs)
+	}
+	if len(target.KnowledgeIDs) != 3 {
+		t.Fatalf("original target must not be mutated: %v", target.KnowledgeIDs)
+	}
+	if narrowUniversalTarget(target, map[string]bool{"kb-c": true}) != nil {
+		t.Fatal("a target serving none of the selected KBs must be dropped")
+	}
+	if narrowUniversalTarget(&types.SearchTarget{KnowledgeBaseID: "kb-a"}, map[string]bool{"kb-a": true}) != nil {
+		t.Fatal("a non-universal target is not narrowed here")
+	}
+}
+
+// The model narrows most searches with knowledge_base_ids. The universal-docs
+// target lives on the hidden universal KB, so an ID-only filter silently
+// dropped it and bound documents never reached the answer.
+func TestExecuteKeepsUniversalTargetWhenServingKBIsSelected(t *testing.T) {
+	svc := &recordingSearchKBService{}
+	tool := NewSearchKnowledgeTool(
+		svc, nil, nil,
+		types.SearchTargets{
+			{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "kb-a", TenantID: 1},
+			{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "kb-b", TenantID: 1},
+			{
+				Type: types.SearchTargetTypeKnowledge, KnowledgeBaseID: "universal-kb", TenantID: 1,
+				KnowledgeIDs:      []string{"a1", "b1", "b2"},
+				UniversalDocsByKB: map[string][]string{"kb-a": {"a1"}, "kb-b": {"b1", "b2"}},
+			},
+		},
+		nil,
+		&config.Config{Conversation: &config.ConversationConfig{}},
+	)
+
+	res, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"query":"refund policy","knowledge_base_ids":["kb-b"]}`,
+	))
+	if err != nil || res == nil || !res.Success {
+		t.Fatalf("Execute: res=%+v err=%v", res, err)
+	}
+
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	searched := make(map[string][]string)
+	for _, call := range svc.calls {
+		searched[call.kbID] = call.knowledgeIDs
+	}
+	if _, ok := searched["kb-a"]; ok {
+		t.Fatalf("KB outside the model selection must not be searched: %+v", svc.calls)
+	}
+	universalIDs, ok := searched["universal-kb"]
+	if !ok {
+		t.Fatalf("universal target must survive the KB filter: %+v", svc.calls)
+	}
+	if len(universalIDs) != 2 || universalIDs[0] != "b1" || universalIDs[1] != "b2" {
+		t.Fatalf("universal docs for kb-b = %v, want [b1 b2]", universalIDs)
 	}
 }

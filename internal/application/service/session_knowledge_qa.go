@@ -677,6 +677,7 @@ func (s *sessionService) buildSearchTargets(
 					TenantID:                tenantID,
 					KnowledgeIDs:            allDocIDs,
 					DisableRecallThresholds: true,
+					UniversalDocsByKB:       resolved.ByTargetKB,
 				})
 			}
 		}

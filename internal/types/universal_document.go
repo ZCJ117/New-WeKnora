@@ -25,6 +25,10 @@ type UniversalDocBatch struct {
 	FolderPath string    `json:"folder_path" gorm:"type:varchar(1024);not null;default:''"`
 	CreatorID  string    `json:"creator_id"  gorm:"type:varchar(36);index"`
 	CreatedAt  time.Time `json:"created_at"`
+
+	// SkippedDuplicates is response-only: folder uploads tolerate files whose
+	// content already lives in a live batch, and report how many were left out.
+	SkippedDuplicates int `json:"skipped_duplicates,omitempty" gorm:"-"`
 }
 
 func (UniversalDocBatch) TableName() string { return "universal_doc_batches" }
@@ -59,6 +63,10 @@ type UniversalDocBatchView struct {
 	DocumentCount int       `json:"document_count"`
 	BoundKBIDs    []string  `json:"bound_kb_ids"`
 	CreatedAt     time.Time `json:"created_at"`
+	// DocumentIDs carries the explicit members of a file batch so the UI can
+	// download the original file without a second round trip. Folder batches
+	// resolve membership by prefix and leave this empty.
+	DocumentIDs []string `json:"document_ids,omitempty"`
 }
 
 // UniversalDocResolve carries the hidden universal KB id and the per-target-KB
@@ -66,4 +74,22 @@ type UniversalDocBatchView struct {
 type UniversalDocResolve struct {
 	UniversalKBID string
 	ByTargetKB    map[string][]string
+}
+
+// UniversalDocDocumentView is one document inside a universal-doc batch,
+// returned by the batch preview endpoint. RelativePath is the document's path
+// inside the uploaded folder for folder batches, or its file name for file
+// batches; the frontend shows it as the card subtitle.
+type UniversalDocDocumentView struct {
+	ID              string    `json:"id"`
+	KnowledgeBaseID string    `json:"knowledge_base_id"`
+	Title           string    `json:"title"`
+	FileName        string    `json:"file_name"`
+	FileType        string    `json:"file_type"`
+	FileSize        int64     `json:"file_size"`
+	ParseStatus     string    `json:"parse_status"`
+	EnableStatus    string    `json:"enable_status"`
+	RelativePath    string    `json:"relative_path"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }

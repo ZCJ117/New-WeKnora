@@ -44,6 +44,13 @@ type SearchTarget struct {
 	// user-selected scope. The reranker still orders candidates, but vector and
 	// keyword thresholds cannot erase the whole explicit scope before reranking.
 	DisableRecallThresholds bool `json:"disable_recall_thresholds,omitempty"`
+	// UniversalDocsByKB marks this target as an injected universal-documents
+	// target: its KnowledgeBaseID is the tenant's hidden universal KB, and this
+	// map records, per user knowledge base, the bound document IDs it carries.
+	// Tools that narrow the search to model-selected user KBs cannot match it
+	// by KnowledgeBaseID; they must keep it when one of its serving KBs is
+	// selected and narrow KnowledgeIDs to those KBs' documents.
+	UniversalDocsByKB map[string][]string `json:"universal_docs_by_kb,omitempty"`
 }
 
 // SearchTargets is a list of search targets, pre-computed at request entry point
@@ -62,6 +69,19 @@ func (st *SearchTarget) RecallThresholds(vectorThreshold, keywordThreshold float
 func (st SearchTargets) HasRecallThresholdOverride() bool {
 	for _, target := range st {
 		if target != nil && target.DisableRecallThresholds {
+			return true
+		}
+	}
+	return false
+}
+
+// HasUniversalDocs reports whether any target was injected from universal
+// documents bound to the searched knowledge bases. Such a target is the only
+// trace of the binding in the runtime request, so pipeline stages use it to
+// tell that the chat's knowledge scope carries bound content.
+func (st SearchTargets) HasUniversalDocs() bool {
+	for _, target := range st {
+		if target != nil && len(target.UniversalDocsByKB) > 0 {
 			return true
 		}
 	}

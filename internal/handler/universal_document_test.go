@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
 
@@ -20,18 +22,42 @@ import (
 
 type stubUniversalDocService struct {
 	interfaces.UniversalDocService
-	listView []*types.UniversalDocBatchView
+	listView  []*types.UniversalDocBatchView
+	batch     *types.UniversalDocBatch
+	docs      []*types.UniversalDocDocumentView
+	createErr error
 }
 
 func (s *stubUniversalDocService) ListBatches(_ context.Context, _ uint64) ([]*types.UniversalDocBatchView, error) {
 	return s.listView, nil
 }
 
+func (s *stubUniversalDocService) GetBatch(
+	_ context.Context, _ uint64, _ string,
+) (*types.UniversalDocBatch, error) {
+	return s.batch, nil
+}
+
+func (s *stubUniversalDocService) ListBatchDocuments(
+	_ context.Context, _ uint64, _ string,
+) ([]*types.UniversalDocDocumentView, error) {
+	return s.docs, nil
+}
+
+func (s *stubUniversalDocService) CreateFileBatch(
+	_ context.Context, _ uint64, _ string, _ *multipart.FileHeader, _ string,
+) (*types.UniversalDocBatch, error) {
+	if s.createErr != nil {
+		return nil, s.createErr
+	}
+	return &types.UniversalDocBatch{ID: "b1", BatchKind: types.UniversalDocBatchKindFile}, nil
+}
+
 func TestUniversalDocHandler_ListBatches(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h := NewUniversalDocHandler(&stubUniversalDocService{
 		listView: []*types.UniversalDocBatchView{{ID: "b1", DisplayName: "a.md", BatchKind: "file"}},
-	})
+	}, nil)
 	r := gin.New()
 	r.GET("/universal-docs", func(c *gin.Context) {
 		c.Set(types.TenantIDContextKey.String(), uint64(7))
@@ -66,7 +92,7 @@ func newUniversalDocErrorRouter(method, route string, h gin.HandlerFunc) *gin.En
 }
 
 func TestUniversalDocHandler_UploadFile_MissingFileIs400(t *testing.T) {
-	h := NewUniversalDocHandler(&stubUniversalDocService{})
+	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil)
 	r := newUniversalDocErrorRouter(http.MethodPost, "/universal-docs/file", h.UploadFile)
 
 	w := httptest.NewRecorder()
@@ -82,7 +108,7 @@ func TestUniversalDocHandler_UploadFolder_NoFilesIs400(t *testing.T) {
 	require.NoError(t, mw.WriteField("folderName", "docs"))
 	require.NoError(t, mw.Close())
 
-	h := NewUniversalDocHandler(&stubUniversalDocService{})
+	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil)
 	r := newUniversalDocErrorRouter(http.MethodPost, "/universal-docs/folder", h.UploadFolder)
 
 	w := httptest.NewRecorder()
@@ -94,7 +120,7 @@ func TestUniversalDocHandler_UploadFolder_NoFilesIs400(t *testing.T) {
 }
 
 func TestUniversalDocHandler_SetBindings_InvalidJSONIs400(t *testing.T) {
-	h := NewUniversalDocHandler(&stubUniversalDocService{})
+	h := NewUniversalDocHandler(&stubUniversalDocService{}, nil)
 	r := newUniversalDocErrorRouter(http.MethodPut, "/universal-docs/:batchId/bindings", h.SetBindings)
 
 	w := httptest.NewRecorder()
@@ -105,4 +131,95 @@ func TestUniversalDocHandler_SetBindings_InvalidJSONIs400(t *testing.T) {
 	r.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// newUniversalDocDownloadRouter mounts DownloadBatch under ErrorHandler with a
+// tenant on both the gin context and the request context (the handler pins the
+// execution tenant the same way in production).
+func newUniversalDocDownloadRouter(t *testing.T, svc *stubUniversalDocService, kg interfaces.KnowledgeService) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	h := NewUniversalDocHandler(svc, kg)
+	r := gin.New()
+	r.Use(middleware.ErrorHandler())
+	r.GET("/universal-docs/:batchId/download", func(c *gin.Context) {
+		c.Set(types.TenantIDContextKey.String(), uint64(7))
+		h.DownloadBatch(c)
+	})
+	return r
+}
+
+func TestUniversalDocHandler_DownloadBatch_FolderZIPKeepsStructure(t *testing.T) {
+	svc := &stubUniversalDocService{
+		batch: &types.UniversalDocBatch{
+			ID: "b1", BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "资料",
+		},
+		docs: []*types.UniversalDocDocumentView{
+			{ID: "a", FileName: "a.md", RelativePath: "a.md"},
+			{ID: "b", FileName: "b.md", RelativePath: path.Join("sub", "b.md")},
+		},
+	}
+	// The knowledge stub is the one the KB batch-download tests already use, so
+	// the archive is produced by exactly the 本空间 helpers.
+	kg := &downloadKnowledgeStub{names: map[string]string{"a": "a.md", "b": "b.md"}}
+	r := newUniversalDocDownloadRouter(t, svc, kg)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/universal-docs/b1/download", nil)
+	r.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "application/zip", w.Header().Get("Content-Type"))
+	require.Contains(t, w.Header().Get("Content-Disposition"), "attachment")
+
+	reader, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	require.NoError(t, err)
+	names := make([]string, 0, len(reader.File))
+	for _, entry := range reader.File {
+		names = append(names, entry.Name)
+	}
+	// The hidden batch root (a UUID) must not leak into the archive; entries are
+	// relative to the uploaded folder.
+	require.Equal(t, []string{"a.md", "sub/b.md"}, names)
+	require.Equal(t, []string{"a", "b"}, kg.opened)
+}
+
+func TestUniversalDocHandler_DownloadBatch_EmptyBatchIs400(t *testing.T) {
+	svc := &stubUniversalDocService{
+		batch: &types.UniversalDocBatch{
+			ID: "b1", BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "资料",
+		},
+	}
+	r := newUniversalDocDownloadRouter(t, svc, &downloadKnowledgeStub{})
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/universal-docs/b1/download", nil)
+	r.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// A duplicate upload must surface as the 409 the UI explains, not the generic
+// 500 the ErrorHandler would produce for an unmapped error.
+func TestUniversalDocHandler_UploadFile_DuplicateIs409(t *testing.T) {
+	existing := &types.Knowledge{ID: "k1", FileName: "a.md"}
+	svc := &stubUniversalDocService{createErr: types.NewDuplicateFileError(existing)}
+	h := NewUniversalDocHandler(svc, nil)
+	r := newUniversalDocErrorRouter(http.MethodPost, "/universal-docs/file", h.UploadFile)
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "a.md")
+	require.NoError(t, err)
+	_, err = fw.Write([]byte("# hi"))
+	require.NoError(t, err)
+	require.NoError(t, mw.Close())
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/universal-docs/file", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	r.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "a.md")
 }

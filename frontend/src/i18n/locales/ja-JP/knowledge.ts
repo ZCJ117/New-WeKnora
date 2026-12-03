@@ -10,7 +10,14 @@ export default {
     empty: '汎用ドキュメントはまだありません。右上の「汎用ドキュメントを追加」からアップロードしてください。',
     uploaded: 'アップロードしました。有効にするナレッジベースを選択してください',
     docCount: '{count} 件のドキュメント',
-    boundCount: '{count} 個のナレッジベースにバインド済み'
+    boundCount: '{count} 個のナレッジベースにバインド済み',
+    unbound: 'ナレッジベース未設定',
+    backToAll: 'すべてに戻る',
+    folderEmpty: 'このフォルダにはまだドキュメントがありません。',
+    emptyBatch: 'このドキュメントはまだ準備できていないため、プレビューできません。',
+    download: 'ダウンロード',
+    downloadFailed: 'ダウンロードに失敗しました',
+    uploadedSkipped: 'アップロードしました。重複ファイル {count} 件をスキップしました。'
   },
   upload: {
     uploadDocument: 'ドキュメントをアップロード',

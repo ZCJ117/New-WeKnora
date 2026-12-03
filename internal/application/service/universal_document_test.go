@@ -69,17 +69,46 @@ func newUniversalDocRepoForTest(db *gorm.DB) interfaces.UniversalDocRepository {
 
 type fakeKnowledgeServiceForUniversal struct {
 	interfaces.KnowledgeService
-	db *gorm.DB
+	db       *gorm.DB
+	tenantID uint64
+	// duplicates maps the uploaded file name to a pre-existing row that the
+	// fake reports as a duplicate, mirroring CreateKnowledgeFromFile's
+	// (existingKnowledge, DuplicateKnowledgeError) contract.
+	duplicates map[string]*types.Knowledge
+	// failNames injects a non-duplicate creation failure for one upload name.
+	failNames map[string]error
 }
 
 func (f *fakeKnowledgeServiceForUniversal) CreateKnowledgeFromFile(_ context.Context, kbID string, file *multipart.FileHeader, _ map[string]string, _ *bool, customName string, _ []string, _ string, _ *types.KnowledgeProcessOverrides) (*types.Knowledge, error) {
-	k := &types.Knowledge{ID: uuid.New().String(), KnowledgeBaseID: kbID, FileName: customName}
+	if err := f.failNames[file.Filename]; err != nil {
+		return nil, err
+	}
+	if existing := f.duplicates[file.Filename]; existing != nil {
+		return existing, types.NewDuplicateFileError(existing)
+	}
+	// Keep the real split semantics: the directory part of a path-qualified
+	// custom name becomes folder_path, so prefix queries work like production.
+	folderPath, fileName := types.SplitKnowledgeRelativePath(customName)
+	k := &types.Knowledge{
+		ID: uuid.New().String(), TenantID: f.tenantID, KnowledgeBaseID: kbID,
+		FileName: fileName, Title: fileName, FolderPath: folderPath,
+	}
 	_ = f.db.Create(k).Error
 	return k, nil
 }
 
 func (f *fakeKnowledgeServiceForUniversal) DeleteKnowledge(_ context.Context, id string) error {
 	return f.db.Where("id = ?", id).Delete(&types.Knowledge{}).Error
+}
+
+func (f *fakeKnowledgeServiceForUniversal) GetKnowledgeBatch(
+	_ context.Context, tenantID uint64, ids []string,
+) ([]*types.Knowledge, error) {
+	var out []*types.Knowledge
+	if err := f.db.Where("tenant_id = ? AND id IN ?", tenantID, ids).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // fakeModelServiceForUniversal returns a fixed model list for
@@ -124,7 +153,7 @@ func newUniversalDocServiceForTest(t *testing.T) (*universalDocService, *gorm.DB
 		repo:             newUniversalDocRepoForTest(db),
 		kbService:        kbSvc,
 		db:               db,
-		knowledgeService: &fakeKnowledgeServiceForUniversal{db: db},
+		knowledgeService: &fakeKnowledgeServiceForUniversal{db: db, tenantID: 7},
 	}
 	return svc, db, kbSvc
 }
@@ -182,7 +211,7 @@ func TestSetBindings_RejectsUnknownTargetKB(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestEnsureUniversalDocsKB_SetsDefaultEmbeddingModel(t *testing.T) {
+func TestEnsureUniversalDocsKB_SetsDefaultEmbeddingAndSummaryModels(t *testing.T) {
 	svc, _, _ := newUniversalDocServiceForTest(t)
 	svc.modelService = &fakeModelServiceForUniversal{models: []*types.Model{
 		{ID: "emb-inactive", Type: types.ModelTypeEmbedding, Status: types.ModelStatusDownloading},
@@ -193,6 +222,29 @@ func TestEnsureUniversalDocsKB_SetsDefaultEmbeddingModel(t *testing.T) {
 	kb1, err := svc.ensureUniversalDocsKB(context.Background(), 7)
 	require.NoError(t, err)
 	assert.Equal(t, "emb-1", kb1.EmbeddingModelID)
+	// Universal documents inherit the workspace dialogue model so summary
+	// generation works without per-KB configuration.
+	assert.Equal(t, "chat-1", kb1.SummaryModelID)
+}
+
+func TestEnsureUniversalDocsKB_BackfillsSummaryModel(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	svc.modelService = &fakeModelServiceForUniversal{models: []*types.Model{
+		{ID: "chat-1", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+	}}
+	// Hidden KB created by an older build: embedding assigned, summary missing.
+	require.NoError(t, db.Create(&types.KnowledgeBase{
+		ID: "ukb-old", TenantID: 7, Name: types.UniversalDocsKBName, IsTemporary: true,
+		EmbeddingModelID: "emb-old",
+	}).Error)
+
+	kb, err := svc.ensureUniversalDocsKB(context.Background(), 7)
+	require.NoError(t, err)
+	assert.Equal(t, "chat-1", kb.SummaryModelID)
+
+	var stored types.KnowledgeBase
+	require.NoError(t, db.Where("id = ?", "ukb-old").First(&stored).Error)
+	assert.Equal(t, "chat-1", stored.SummaryModelID)
 }
 
 func TestEnsureUniversalDocsKB_NoEmbeddingModelLeavesEmpty(t *testing.T) {
@@ -259,4 +311,222 @@ func TestListBatches_DoesNotCreateHiddenKB(t *testing.T) {
 	require.Len(t, views, 1)
 	assert.Equal(t, 1, views[0].DocumentCount)
 	assert.Empty(t, kbSvc.created)
+}
+
+func TestListBatches_BackfillsSummaryModelOnHiddenKB(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	svc.modelService = &fakeModelServiceForUniversal{models: []*types.Model{
+		{ID: "chat-1", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+	}}
+	// Hidden KB created by an older build has no summary model; opening the
+	// universal panel must repair it so "regenerate summary" can run.
+	require.NoError(t, db.Create(&types.KnowledgeBase{
+		ID: "ukb-old", TenantID: 7, Name: types.UniversalDocsKBName, IsTemporary: true,
+	}).Error)
+	require.NoError(t, svc.repo.CreateBatch(context.Background(), &types.UniversalDocBatch{
+		ID: "bf", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+	}))
+
+	_, err := svc.ListBatches(context.Background(), 7)
+	require.NoError(t, err)
+
+	var stored types.KnowledgeBase
+	require.NoError(t, db.Where("id = ?", "ukb-old").First(&stored).Error)
+	assert.Equal(t, "chat-1", stored.SummaryModelID)
+}
+
+func TestCreateFolderBatch_SkipsDuplicateFilesOfLiveBatches(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	require.NoError(t, err)
+
+	// A live folder batch already owns a document with this content; a
+	// re-upload must not abort the whole folder nor steal that document.
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "live-root", TenantID: 7, BatchKind: types.UniversalDocBatchKindFolder,
+		DisplayName: "old", FolderPath: "live-root",
+	}))
+	existing := &types.Knowledge{
+		ID: "k-live", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "dup.md", FolderPath: "live-root",
+	}
+	require.NoError(t, db.Create(existing).Error)
+	ks := svc.knowledgeService.(*fakeKnowledgeServiceForUniversal)
+	ks.duplicates = map[string]*types.Knowledge{"dup.md": existing}
+
+	batch, err := svc.CreateFolderBatch(ctx, 7, "creator",
+		[]*multipart.FileHeader{{Filename: "dup.md"}, {Filename: "new.md"}},
+		[]string{"f/dup.md", "f/new.md"}, "f")
+	require.NoError(t, err)
+	assert.Equal(t, 1, batch.SkippedDuplicates)
+
+	ids, err := svc.repo.ListKnowledgeIDsByFolderPrefix(ctx, 7, ukb.ID, batch.FolderPath)
+	require.NoError(t, err)
+	require.Len(t, ids, 1)
+
+	var stored types.Knowledge
+	require.NoError(t, db.Where("id = ?", "k-live").First(&stored).Error)
+	assert.Equal(t, "live-root", stored.FolderPath, "live batch's document must not move")
+}
+
+func TestCreateFolderBatch_AdoptsOrphanedDuplicate(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	require.NoError(t, err)
+
+	// Leftover of an interrupted upload: the document exists but no batch
+	// references its old root, so a retry may claim it.
+	orphan := &types.Knowledge{
+		ID: "k-orphan", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "a.md",
+		FolderPath: "failed-root/docs/sub",
+	}
+	require.NoError(t, db.Create(orphan).Error)
+	ks := svc.knowledgeService.(*fakeKnowledgeServiceForUniversal)
+	ks.duplicates = map[string]*types.Knowledge{"a.md": orphan}
+
+	batch, err := svc.CreateFolderBatch(ctx, 7, "creator",
+		[]*multipart.FileHeader{{Filename: "a.md"}}, []string{"docs/sub/a.md"}, "docs")
+	require.NoError(t, err)
+	assert.Equal(t, 0, batch.SkippedDuplicates)
+
+	var stored types.Knowledge
+	require.NoError(t, db.Where("id = ?", "k-orphan").First(&stored).Error)
+	assert.Equal(t, batch.ID+"/docs/sub", stored.FolderPath)
+
+	ids, err := svc.repo.ListKnowledgeIDsByFolderPrefix(ctx, 7, ukb.ID, batch.FolderPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"k-orphan"}, ids)
+}
+
+func TestCreateFolderBatch_AllDuplicatesOfLiveBatchesReturnsDuplicate(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "live-root", TenantID: 7, BatchKind: types.UniversalDocBatchKindFolder,
+		DisplayName: "old", FolderPath: "live-root",
+	}))
+	existing := &types.Knowledge{
+		ID: "k-live", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "a.md", FolderPath: "live-root",
+	}
+	require.NoError(t, db.Create(existing).Error)
+	ks := svc.knowledgeService.(*fakeKnowledgeServiceForUniversal)
+	ks.duplicates = map[string]*types.Knowledge{"a.md": existing}
+
+	_, err = svc.CreateFolderBatch(ctx, 7, "creator",
+		[]*multipart.FileHeader{{Filename: "a.md"}}, []string{"docs/a.md"}, "docs")
+	var dup *types.DuplicateKnowledgeError
+	require.ErrorAs(t, err, &dup)
+}
+
+func TestCreateFolderBatch_CleansUpCreatedDocsWhenFileFails(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+
+	ks := svc.knowledgeService.(*fakeKnowledgeServiceForUniversal)
+	ks.failNames = map[string]error{"boom.md": errors.New("disk full")}
+
+	_, err := svc.CreateFolderBatch(ctx, 7, "creator",
+		[]*multipart.FileHeader{{Filename: "ok.md"}, {Filename: "boom.md"}},
+		[]string{"f/ok.md", "f/boom.md"}, "f")
+	require.Error(t, err)
+
+	var count int64
+	require.NoError(t, db.Model(&types.Knowledge{}).Count(&count).Error)
+	assert.Zero(t, count, "documents created before the failure must be cleaned up")
+}
+
+func TestCreateFileBatch_AdoptsOrphanedDuplicate(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	require.NoError(t, err)
+
+	orphan := &types.Knowledge{ID: "k-orphan", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "a.md"}
+	require.NoError(t, db.Create(orphan).Error)
+	ks := svc.knowledgeService.(*fakeKnowledgeServiceForUniversal)
+	ks.duplicates = map[string]*types.Knowledge{"a.md": orphan}
+
+	batch, err := svc.CreateFileBatch(ctx, 7, "creator", &multipart.FileHeader{Filename: "a.md"}, "a.md")
+	require.NoError(t, err)
+
+	items, err := svc.repo.ListBatchItems(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "k-orphan", items[0].KnowledgeID)
+}
+
+func TestCreateFileBatch_DuplicateOfLiveBatchReturnsError(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "live", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+	}))
+	require.NoError(t, svc.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{
+		{BatchID: "live", KnowledgeID: "k-live", TenantID: 7},
+	}))
+	existing := &types.Knowledge{ID: "k-live", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "a.md"}
+	require.NoError(t, db.Create(existing).Error)
+	ks := svc.knowledgeService.(*fakeKnowledgeServiceForUniversal)
+	ks.duplicates = map[string]*types.Knowledge{"a.md": existing}
+
+	_, err = svc.CreateFileBatch(ctx, 7, "creator", &multipart.FileHeader{Filename: "a.md"}, "a.md")
+	var dup *types.DuplicateKnowledgeError
+	require.ErrorAs(t, err, &dup)
+}
+
+func TestListBatchDocuments_FileAndFolderBatches(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	require.NoError(t, err)
+
+	// File batch: membership comes from universal_doc_batch_items.
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "bf", TenantID: 7, BatchKind: types.UniversalDocBatchKindFile, DisplayName: "a.md",
+	}))
+	require.NoError(t, svc.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{
+		{BatchID: "bf", KnowledgeID: "kf1", TenantID: 7},
+	}))
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "kf1", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "a.md", Title: "a.md",
+		FileType: "md", ParseStatus: "completed", EnableStatus: "enabled",
+	}).Error)
+
+	// Folder batch: membership and relative paths come from folder_path prefix.
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "bd", TenantID: 7, BatchKind: types.UniversalDocBatchKindFolder, DisplayName: "docs", FolderPath: "bd",
+	}))
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "kd1", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "x.md", FolderPath: "bd/sub",
+		ParseStatus: "completed",
+	}).Error)
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "kd2", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "y.md", FolderPath: "bd",
+		ParseStatus: "pending",
+	}).Error)
+	// A document in another KB must never leak into the batch.
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "other", TenantID: 7, KnowledgeBaseID: "some-other-kb", FileName: "z.md", FolderPath: "bd",
+	}).Error)
+
+	fileDocs, err := svc.ListBatchDocuments(ctx, 7, "bf")
+	require.NoError(t, err)
+	require.Len(t, fileDocs, 1)
+	assert.Equal(t, "kf1", fileDocs[0].ID)
+	assert.Equal(t, "a.md", fileDocs[0].RelativePath)
+
+	folderDocs, err := svc.ListBatchDocuments(ctx, 7, "bd")
+	require.NoError(t, err)
+	require.Len(t, folderDocs, 2)
+	assert.Equal(t, "kd1", folderDocs[0].ID)
+	assert.Equal(t, "sub/x.md", folderDocs[0].RelativePath)
+	assert.Equal(t, "kd2", folderDocs[1].ID)
+	assert.Equal(t, "y.md", folderDocs[1].RelativePath)
 }

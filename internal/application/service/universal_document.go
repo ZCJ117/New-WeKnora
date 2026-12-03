@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"mime/multipart"
 	"path"
+	"sort"
 	"strings"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -47,14 +49,15 @@ func NewUniversalDocService(
 // uploads cannot both create the KB.
 func (s *universalDocService) ensureUniversalDocsKB(ctx context.Context, tenantID uint64) (*types.KnowledgeBase, error) {
 	if kb := s.findUniversalDocsKB(ctx, tenantID); kb != nil {
-		return kb, nil
+		return s.ensureUniversalDocsSummaryModel(ctx, tenantID, kb), nil
 	}
 	key := fmt.Sprintf("universal-kb-%d", tenantID)
 	v, err, _ := s.ensureGroup.Do(key, func() (interface{}, error) {
 		if kb := s.findUniversalDocsKB(ctx, tenantID); kb != nil {
-			return kb, nil
+			return s.ensureUniversalDocsSummaryModel(ctx, tenantID, kb), nil
 		}
 		embeddingModelID := s.resolveDefaultEmbeddingModelID(types.WithExecutionTenant(ctx, tenantID))
+		summaryModelID := s.resolveDefaultSummaryModelID(types.WithExecutionTenant(ctx, tenantID))
 		kb, createErr := s.kbService.CreateKnowledgeBase(types.WithExecutionTenant(ctx, tenantID), &types.KnowledgeBase{
 			TenantID:         tenantID,
 			Name:             types.UniversalDocsKBName,
@@ -62,11 +65,12 @@ func (s *universalDocService) ensureUniversalDocsKB(ctx context.Context, tenantI
 			IsTemporary:      true,
 			Description:      "Auto-managed knowledge base for universal documents",
 			EmbeddingModelID: embeddingModelID,
+			SummaryModelID:   summaryModelID,
 		})
 		if createErr != nil {
 			// Another replica may have won the unique-index race; adopt its row.
 			if existing := s.findUniversalDocsKB(ctx, tenantID); existing != nil {
-				return existing, nil
+				return s.ensureUniversalDocsSummaryModel(ctx, tenantID, existing), nil
 			}
 			return nil, createErr
 		}
@@ -102,6 +106,53 @@ func (s *universalDocService) resolveDefaultEmbeddingModelID(ctx context.Context
 	return ""
 }
 
+// resolveDefaultSummaryModelID resolves the workspace's default dialogue model
+// for generated document summaries. Universal documents are shared reference
+// material with no KB-specific model settings of their own, so their summaries
+// inherit the same chat model the workspace uses for conversations.
+func (s *universalDocService) resolveDefaultSummaryModelID(ctx context.Context) string {
+	if s.modelService == nil {
+		return ""
+	}
+	if _, ok := types.TenantIDFromContext(ctx); !ok {
+		return ""
+	}
+	models, err := s.modelService.ListModels(ctx)
+	if err != nil {
+		logger.Warnf(ctx, "list models for universal docs KB summary: %v", err)
+		return ""
+	}
+	if m := types.PickDefaultModel(models, types.ModelTypeKnowledgeQA); m != nil {
+		return m.ID
+	}
+	return ""
+}
+
+// ensureUniversalDocsSummaryModel backfills the summary model on a hidden KB
+// created before universal documents inherited the workspace dialogue model.
+// The KB is auto-managed and never user-editable, so repairing the column in
+// place is safe; without it, "regenerate summary" fails with
+// "summary model is not configured".
+func (s *universalDocService) ensureUniversalDocsSummaryModel(
+	ctx context.Context, tenantID uint64, kb *types.KnowledgeBase,
+) *types.KnowledgeBase {
+	if kb == nil || strings.TrimSpace(kb.SummaryModelID) != "" {
+		return kb
+	}
+	modelID := s.resolveDefaultSummaryModelID(types.WithExecutionTenant(ctx, tenantID))
+	if modelID == "" {
+		return kb
+	}
+	if err := s.db.WithContext(ctx).Model(&types.KnowledgeBase{}).
+		Where("id = ?", kb.ID).
+		Update("summary_model_id", modelID).Error; err != nil {
+		logger.Warnf(ctx, "assign summary model to universal docs KB: %v", err)
+		return kb
+	}
+	kb.SummaryModelID = modelID
+	return kb
+}
+
 func (s *universalDocService) findUniversalDocsKB(ctx context.Context, tenantID uint64) *types.KnowledgeBase {
 	// ListKnowledgeBasesByTenantID excludes temporary KBs, so query directly.
 	var kb types.KnowledgeBase
@@ -119,13 +170,32 @@ func (s *universalDocService) CreateFileBatch(ctx context.Context, tenantID uint
 	if err != nil {
 		return nil, err
 	}
-	k, err := s.knowledgeService.CreateKnowledgeFromFile(ctx, kb.ID, file, nil, nil, customFileName, nil, "web", nil)
-	if err != nil {
-		return nil, err
-	}
 	name := customFileName
 	if name == "" {
 		name = file.Filename
+	}
+	k, err := s.knowledgeService.CreateKnowledgeFromFile(ctx, kb.ID, file, nil, nil, customFileName, nil, "web", nil)
+	adopted := false
+	if err != nil {
+		// Re-uploading identical bytes normally means "already uploaded" and the
+		// duplicate error is returned as-is (the handler maps it to 409 like the
+		// 本空间 upload path). The exception is an orphaned row — one whose batch
+		// never landed because an earlier request was interrupted — which would
+		// otherwise stay unreachable and make this upload unretryable. Adopting
+		// it into the new batch heals that state.
+		dup, ok := asDuplicateKnowledgeError(err)
+		if !ok || dup.Knowledge == nil {
+			return nil, err
+		}
+		claimable, aerr := s.adoptOrphanKnowledge(ctx, tenantID, kb.ID, dup.Knowledge, "")
+		if aerr != nil {
+			return nil, aerr
+		}
+		if !claimable {
+			return nil, err
+		}
+		k = dup.Knowledge
+		adopted = true
 	}
 	batch := &types.UniversalDocBatch{
 		ID:          uuid.New().String(),
@@ -135,14 +205,73 @@ func (s *universalDocService) CreateFileBatch(ctx context.Context, tenantID uint
 		CreatorID:   creatorID,
 	}
 	if err := s.repo.CreateBatch(ctx, batch); err != nil {
-		return nil, err
+		if !adopted {
+			s.deleteKnowledgeBestEffort(ctx, k.ID)
+		}
+		return nil, fmt.Errorf("create universal doc batch: %w", err)
 	}
 	if err := s.repo.CreateBatchItems(ctx, []*types.UniversalDocBatchItem{
 		{BatchID: batch.ID, KnowledgeID: k.ID, TenantID: tenantID},
 	}); err != nil {
-		return nil, err
+		_ = s.repo.DeleteBatch(ctx, batch.ID)
+		if !adopted {
+			s.deleteKnowledgeBestEffort(ctx, k.ID)
+		}
+		return nil, fmt.Errorf("create universal doc batch item: %w", err)
 	}
 	return batch, nil
+}
+
+// asDuplicateKnowledgeError normalizes the duplicate signal raised by
+// CreateKnowledgeFromFile. The error is a concrete *types.DuplicateKnowledgeError
+// today; errors.As keeps this working if it ever gains a wrapper.
+func asDuplicateKnowledgeError(err error) (*types.DuplicateKnowledgeError, bool) {
+	var dup *types.DuplicateKnowledgeError
+	if stderrors.As(err, &dup) {
+		return dup, true
+	}
+	return nil, false
+}
+
+// adoptOrphanKnowledge claims a knowledge row that no batch references yet by
+// moving it under the caller's new batch root (folder uploads) so the folder
+// view — which lists documents by path prefix — picks it up. newFolderPath is
+// empty for file batches, whose membership is explicit.
+//
+// Returns false when the row already belongs to a live batch: two batches must
+// never share a knowledge row, or deleting one would silently empty the other.
+func (s *universalDocService) adoptOrphanKnowledge(
+	ctx context.Context, tenantID uint64, kbID string, existing *types.Knowledge, newFolderPath string,
+) (bool, error) {
+	if existing == nil || existing.TenantID != tenantID || existing.KnowledgeBaseID != kbID {
+		return false, nil
+	}
+	folderRoot := ""
+	if existing.FolderPath != "" {
+		folderRoot = strings.SplitN(existing.FolderPath, "/", 2)[0]
+	}
+	referenced, err := s.repo.IsKnowledgeReferencedByBatch(ctx, tenantID, existing.ID, folderRoot)
+	if err != nil || referenced {
+		return false, err
+	}
+	if existing.FolderPath != newFolderPath {
+		if err := s.db.WithContext(ctx).Model(&types.Knowledge{}).
+			Where("id = ?", existing.ID).
+			Update("folder_path", newFolderPath).Error; err != nil {
+			return false, fmt.Errorf("claim universal doc %s: %w", existing.ID, err)
+		}
+		existing.FolderPath = newFolderPath
+	}
+	return true, nil
+}
+
+// deleteKnowledgeBestEffort removes a knowledge row created by a failed batch
+// attempt. Cleanup runs on a context detached from the request so a canceled
+// or timed-out upload still leaves no unreachable rows behind.
+func (s *universalDocService) deleteKnowledgeBestEffort(ctx context.Context, id string) {
+	if err := s.knowledgeService.DeleteKnowledge(context.WithoutCancel(ctx), id); err != nil {
+		logger.Warnf(ctx, "cleanup universal doc %s failed: %v", id, err)
+	}
 }
 
 // sanitizeFolderRelativePath normalizes a client-supplied folder-relative path
@@ -179,31 +308,86 @@ func (s *universalDocService) CreateFolderBatch(ctx context.Context, tenantID ui
 	batchID := uuid.New().String()
 	rootPath := batchID // unique per batch so same-named folders never collide
 
+	// Mirror the 本空间 folder upload's per-file tolerance: one file that is
+	// already present must not abort the whole folder. Duplicates that no batch
+	// references yet (leftovers of an interrupted request) are instead adopted
+	// under this batch's root; duplicates of live entries are skipped and
+	// reported through SkippedDuplicates.
 	createdIDs := make([]string, 0, len(files))
+	claimed := make(map[string]bool, len(files))
+	skippedDuplicates := 0
+	var firstDuplicate *types.DuplicateKnowledgeError
 	for i, f := range files {
 		rel := rels[i]
 		customName := path.Join(rootPath, rel)
 		k, err := s.knowledgeService.CreateKnowledgeFromFile(ctx, kb.ID, f, nil, nil, customName, nil, "web", nil)
 		if err != nil {
-			// Best-effort cleanup of already-created docs.
-			for _, id := range createdIDs {
-				_ = s.knowledgeService.DeleteKnowledge(ctx, id)
+			dup, ok := asDuplicateKnowledgeError(err)
+			if !ok {
+				for _, id := range createdIDs {
+					s.deleteKnowledgeBestEffort(ctx, id)
+				}
+				return nil, err
 			}
-			return nil, err
+			if firstDuplicate == nil {
+				firstDuplicate = dup
+			}
+			if dup.Knowledge == nil || claimed[dup.Knowledge.ID] {
+				skippedDuplicates++
+				continue
+			}
+			destDir := rootPath
+			if dir := path.Dir(rel); dir != "." && dir != "" {
+				destDir = path.Join(rootPath, dir)
+			}
+			adopted, aerr := s.adoptOrphanKnowledge(ctx, tenantID, kb.ID, dup.Knowledge, destDir)
+			if aerr != nil {
+				for _, id := range createdIDs {
+					s.deleteKnowledgeBestEffort(ctx, id)
+				}
+				return nil, aerr
+			}
+			if !adopted {
+				skippedDuplicates++
+				continue
+			}
+			claimed[dup.Knowledge.ID] = true
+			continue
 		}
 		createdIDs = append(createdIDs, k.ID)
+		claimed[k.ID] = true
+	}
+
+	if len(claimed) == 0 {
+		// Nothing new landed: every file was a duplicate of a live universal
+		// entry. Surface the duplicate like a single-file upload so the UI can
+		// explain it; re-uploading a deleted batch never lands here because
+		// deleting a batch deletes its documents.
+		if firstDuplicate != nil {
+			return nil, firstDuplicate
+		}
+		return nil, apperrors.NewBadRequestError("no files could be uploaded")
 	}
 
 	batch := &types.UniversalDocBatch{
-		ID:          batchID,
-		TenantID:    tenantID,
-		BatchKind:   types.UniversalDocBatchKindFolder,
-		DisplayName: folderName,
-		FolderPath:  rootPath,
-		CreatorID:   creatorID,
+		ID:                batchID,
+		TenantID:          tenantID,
+		BatchKind:         types.UniversalDocBatchKindFolder,
+		DisplayName:       folderName,
+		FolderPath:        rootPath,
+		CreatorID:         creatorID,
+		SkippedDuplicates: skippedDuplicates,
 	}
 	if err := s.repo.CreateBatch(ctx, batch); err != nil {
-		return nil, err
+		// Without this cleanup the created documents would stay in the hidden
+		// KB with no batch referencing them, invisible to every subsequent
+		// retry (which then only sees them as duplicates) — the exact state
+		// this feature must never leave behind again.
+		for _, id := range createdIDs {
+			s.deleteKnowledgeBestEffort(ctx, id)
+		}
+		logger.Errorf(ctx, "create universal folder batch failed: %v (cleaned %d docs)", err, len(createdIDs))
+		return nil, fmt.Errorf("create universal doc batch: %w", err)
 	}
 	return batch, nil
 }
@@ -271,7 +455,9 @@ func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) 
 	if err != nil {
 		return nil, err
 	}
-	kb := s.findUniversalDocsKB(ctx, tenantID)
+	// Repair the hidden KB's summary model on every panel load so documents
+	// uploaded by an older build can regenerate their summaries too.
+	kb := s.ensureUniversalDocsSummaryModel(ctx, tenantID, s.findUniversalDocsKB(ctx, tenantID))
 	views := make([]*types.UniversalDocBatchView, 0, len(batches))
 	for _, b := range batches {
 		bindings, err := s.repo.ListBindingsByBatch(ctx, b.ID)
@@ -283,6 +469,7 @@ func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) 
 			boundIDs = append(boundIDs, bd.TargetKBID)
 		}
 		var docCount int
+		var itemIDs []string
 		if b.BatchKind == types.UniversalDocBatchKindFolder {
 			if kb != nil {
 				ids, err := s.repo.ListKnowledgeIDsByFolderPrefix(ctx, tenantID, kb.ID, b.FolderPath)
@@ -297,6 +484,10 @@ func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) 
 				return nil, err
 			}
 			docCount = len(items)
+			itemIDs = make([]string, 0, len(items))
+			for _, it := range items {
+				itemIDs = append(itemIDs, it.KnowledgeID)
+			}
 		}
 		views = append(views, &types.UniversalDocBatchView{
 			ID:            b.ID,
@@ -305,9 +496,90 @@ func (s *universalDocService) ListBatches(ctx context.Context, tenantID uint64) 
 			DocumentCount: docCount,
 			BoundKBIDs:    boundIDs,
 			CreatedAt:     b.CreatedAt,
+			DocumentIDs:   itemIDs,
 		})
 	}
 	return views, nil
+}
+
+// ListBatchDocuments returns the documents inside one batch for the preview
+// surface. The rows are plain knowledge records of the hidden universal KB,
+// so the UI can open them through the same knowledge detail/chunk endpoints
+// the 本空间 list uses.
+func (s *universalDocService) ListBatchDocuments(ctx context.Context, tenantID uint64, batchID string) ([]*types.UniversalDocDocumentView, error) {
+	batch, err := s.repo.GetBatchByIDAndTenant(ctx, batchID, tenantID)
+	if err != nil {
+		return nil, apperrors.NewNotFoundError("universal document batch not found")
+	}
+	kb := s.ensureUniversalDocsSummaryModel(ctx, tenantID, s.findUniversalDocsKB(ctx, tenantID))
+	if kb == nil {
+		return []*types.UniversalDocDocumentView{}, nil
+	}
+	var docIDs []string
+	if batch.BatchKind == types.UniversalDocBatchKindFolder {
+		docIDs, err = s.repo.ListKnowledgeIDsByFolderPrefix(ctx, tenantID, kb.ID, batch.FolderPath)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		items, ierr := s.repo.ListBatchItems(ctx, batchID)
+		if ierr != nil {
+			return nil, ierr
+		}
+		for _, it := range items {
+			docIDs = append(docIDs, it.KnowledgeID)
+		}
+	}
+	docIDs = uniqueNonEmptyStrings(docIDs)
+	if len(docIDs) == 0 {
+		return []*types.UniversalDocDocumentView{}, nil
+	}
+	docs, err := s.knowledgeService.GetKnowledgeBatch(ctx, tenantID, docIDs)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]*types.UniversalDocDocumentView, 0, len(docs))
+	for _, k := range docs {
+		if k == nil || k.KnowledgeBaseID != kb.ID {
+			continue
+		}
+		relativePath := k.FileName
+		if batch.BatchKind == types.UniversalDocBatchKindFolder {
+			rel := strings.TrimPrefix(strings.TrimPrefix(k.FolderPath, batch.FolderPath), "/")
+			if rel != "" {
+				relativePath = path.Join(rel, k.FileName)
+			}
+		}
+		views = append(views, &types.UniversalDocDocumentView{
+			ID:              k.ID,
+			KnowledgeBaseID: k.KnowledgeBaseID,
+			Title:           k.Title,
+			FileName:        k.FileName,
+			FileType:        k.FileType,
+			FileSize:        k.FileSize,
+			ParseStatus:     k.ParseStatus,
+			EnableStatus:    k.EnableStatus,
+			RelativePath:    relativePath,
+			CreatedAt:       k.CreatedAt,
+			UpdatedAt:       k.UpdatedAt,
+		})
+	}
+	sort.Slice(views, func(i, j int) bool {
+		if views[i].RelativePath != views[j].RelativePath {
+			return views[i].RelativePath < views[j].RelativePath
+		}
+		return views[i].ID < views[j].ID
+	})
+	return views, nil
+}
+
+// GetBatch returns one batch owned by the tenant.
+func (s *universalDocService) GetBatch(ctx context.Context, tenantID uint64, batchID string) (*types.UniversalDocBatch, error) {
+	batch, err := s.repo.GetBatchByIDAndTenant(ctx, batchID, tenantID)
+	if err != nil {
+		return nil, apperrors.NewNotFoundError("universal document batch not found")
+	}
+	return batch, nil
 }
 
 func (s *universalDocService) ResolveBoundKnowledgeIDs(ctx context.Context, tenantID uint64, targetKBIDs []string) (*types.UniversalDocResolve, error) {

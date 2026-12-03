@@ -112,6 +112,32 @@ func (r *universalDocRepository) DeleteBindingsByBatch(ctx context.Context, batc
 	return r.db.WithContext(ctx).Where("batch_id = ?", batchID).Delete(&types.UniversalDocBinding{}).Error
 }
 
+// IsKnowledgeReferencedByBatch checks both membership styles: an explicit item
+// row (file batches) and a folder root that belongs to a live folder batch
+// (folder batches store the batch ID as the folder root).
+func (r *universalDocRepository) IsKnowledgeReferencedByBatch(
+	ctx context.Context, tenantID uint64, knowledgeID, folderRoot string,
+) (bool, error) {
+	var count int64
+	if err := r.db.WithContext(ctx).Model(&types.UniversalDocBatchItem{}).
+		Where("tenant_id = ? AND knowledge_id = ?", tenantID, knowledgeID).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return true, nil
+	}
+	if folderRoot == "" {
+		return false, nil
+	}
+	if err := r.db.WithContext(ctx).Model(&types.UniversalDocBatch{}).
+		Where("tenant_id = ? AND id = ?", tenantID, folderRoot).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func (r *universalDocRepository) ListKnowledgeIDsByFolderPrefix(ctx context.Context, tenantID uint64, kbID string, folderPrefix string) ([]string, error) {
 	if folderPrefix == "" {
 		return nil, nil

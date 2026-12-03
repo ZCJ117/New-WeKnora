@@ -12,6 +12,10 @@ func RegisterUniversalDocRoutes(r *gin.RouterGroup, h *handler.UniversalDocHandl
 	ud := r.Group("/universal-docs")
 	{
 		ud.GET("", g.Viewer(), h.ListBatches)
+		ud.GET("/:batchId/documents", g.Viewer(), h.ListBatchDocuments)
+		// Folder download exposes original source files, so it shares the
+		// single-file download boundary (Contributor+), not the list's Viewer+.
+		ud.GET("/:batchId/download", g.Contributor(), h.DownloadBatch)
 		ud.POST("/file", g.Contributor(), h.UploadFile)
 		ud.POST("/folder", g.Contributor(), h.UploadFolder)
 		ud.PUT("/:batchId/bindings", g.Contributor(), h.SetBindings)

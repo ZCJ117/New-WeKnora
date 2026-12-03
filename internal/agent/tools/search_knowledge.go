@@ -185,6 +185,31 @@ func clampSearchLimit(limit int) int {
 	return limit
 }
 
+// narrowUniversalTarget returns a copy of an injected universal-documents
+// target carrying only the documents bound to the model-selected user KBs.
+// It returns nil when the target is not a universal target or none of the
+// selected KBs has bound documents. SearchTarget.UniversalDocsByKB exists
+// because the target's own KnowledgeBaseID is the hidden universal KB, which
+// can never match a user kb:// handle.
+func narrowUniversalTarget(target *types.SearchTarget, wanted map[string]bool) *types.SearchTarget {
+	if target == nil || len(target.UniversalDocsByKB) == 0 {
+		return nil
+	}
+	var docIDs []string
+	for kbID, ids := range target.UniversalDocsByKB {
+		if wanted[kbID] {
+			docIDs = append(docIDs, ids...)
+		}
+	}
+	docIDs = dedupNonEmptyStrings(docIDs)
+	if len(docIDs) == 0 {
+		return nil
+	}
+	narrowed := *target
+	narrowed.KnowledgeIDs = docIDs
+	return &narrowed
+}
+
 // Execute executes the search.
 func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	var input SearchKnowledgeInput
@@ -214,8 +239,19 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 		}
 		var filtered types.SearchTargets
 		for _, target := range t.searchTargets {
-			if target != nil && wanted[target.KnowledgeBaseID] {
+			if target == nil {
+				continue
+			}
+			if wanted[target.KnowledgeBaseID] {
 				filtered = append(filtered, target)
+				continue
+			}
+			// Injected universal-documents targets live on the hidden universal
+			// KB, so they never match a model-selected user KB by ID. Keep the
+			// target when it serves a selected KB and narrow it to the documents
+			// bound to those KBs.
+			if narrowed := narrowUniversalTarget(target, wanted); narrowed != nil {
+				filtered = append(filtered, narrowed)
 			}
 		}
 		searchTargets = filtered

@@ -2,11 +2,17 @@ package handler
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"path"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/filetransport"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -26,11 +32,17 @@ const universalFolderBodyMultiplier = 10
 // UniversalDocHandler exposes universal-document batch endpoints.
 type UniversalDocHandler struct {
 	svc interfaces.UniversalDocService
+	// knowledgeService backs the batch download: the archive helper streams the
+	// original stored files of the hidden universal KB the same way the
+	// knowledge-base batch download does.
+	knowledgeService interfaces.KnowledgeService
 }
 
 // NewUniversalDocHandler constructs a UniversalDocHandler.
-func NewUniversalDocHandler(svc interfaces.UniversalDocService) *UniversalDocHandler {
-	return &UniversalDocHandler{svc: svc}
+func NewUniversalDocHandler(
+	svc interfaces.UniversalDocService, knowledgeService interfaces.KnowledgeService,
+) *UniversalDocHandler {
+	return &UniversalDocHandler{svc: svc, knowledgeService: knowledgeService}
 }
 
 func (h *UniversalDocHandler) tenantID(c *gin.Context) uint64 {
@@ -57,6 +69,17 @@ func (h *UniversalDocHandler) ListBatches(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": views})
 }
 
+// ListBatchDocuments returns the documents of one batch so the UI can preview
+// them through the same knowledge endpoints as the knowledge-base list.
+func (h *UniversalDocHandler) ListBatchDocuments(c *gin.Context) {
+	docs, err := h.svc.ListBatchDocuments(h.ctx(c), h.tenantID(c), c.Param("batchId"))
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": docs})
+}
+
 func (h *UniversalDocHandler) UploadFile(c *gin.Context) {
 	// Cap the body before multipart parsing; see limitUploadBody for why the
 	// check cannot live after FormFile.
@@ -80,10 +103,33 @@ func (h *UniversalDocHandler) UploadFile(c *gin.Context) {
 
 	batch, err := h.svc.CreateFileBatch(h.ctx(c), h.tenantID(c), h.userID(c), file, c.PostForm("fileName"))
 	if err != nil {
-		_ = c.Error(err)
+		h.writeUploadError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": batch})
+}
+
+// writeUploadError maps upload failures onto the same shapes the 本空间 upload
+// path uses: a duplicate is a 409 the UI can explain, a storage-quota rejection
+// is a user-facing 400, and anything else keeps the shared error mapping. The
+// mapping itself lives here (not in the service) so the service keeps returning
+// typed domain errors.
+func (h *UniversalDocHandler) writeUploadError(c *gin.Context, err error) {
+	var dup *types.DuplicateKnowledgeError
+	if stderrors.As(err, &dup) {
+		message := "文件已存在"
+		if dup.Knowledge != nil && dup.Knowledge.FileName != "" {
+			message = fmt.Sprintf("文件已存在：%s", dup.Knowledge.FileName)
+		}
+		_ = c.Error(errors.NewConflictError(message))
+		return
+	}
+	var quota *types.StorageQuotaExceededError
+	if stderrors.As(err, &quota) {
+		_ = c.Error(errors.NewBadRequestError(quota.Message))
+		return
+	}
+	_ = c.Error(err)
 }
 
 func (h *UniversalDocHandler) UploadFolder(c *gin.Context) {
@@ -125,10 +171,86 @@ func (h *UniversalDocHandler) UploadFolder(c *gin.Context) {
 	}
 	batch, err := h.svc.CreateFolderBatch(h.ctx(c), h.tenantID(c), h.userID(c), files, relPaths, folderName)
 	if err != nil {
-		_ = c.Error(err)
+		h.writeUploadError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": batch})
+}
+
+// DownloadBatch streams one batch as a ZIP. Folder batches keep their inner
+// directory structure (relative to the uploaded folder, so the hidden KB's
+// per-batch root prefix never leaks into the archive); file batches contain
+// their single file. The archive reuses the knowledge-base batch-download
+// helpers, so size limits, name sanitising and concurrency guarding match the
+// 本空间 download exactly.
+func (h *UniversalDocHandler) DownloadBatch(c *gin.Context) {
+	ctx := h.ctx(c)
+	tenantID := h.tenantID(c)
+	batchID := c.Param("batchId")
+
+	batch, err := h.svc.GetBatch(ctx, tenantID, batchID)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	docs, err := h.svc.ListBatchDocuments(ctx, tenantID, batchID)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	entries := make([]knowledgeDownloadEntry, 0, len(docs))
+	for _, doc := range docs {
+		folder := ""
+		if dir := path.Dir(doc.RelativePath); dir != "." && dir != "/" {
+			folder = dir
+		}
+		entries = append(entries, knowledgeDownloadEntry{ID: doc.ID, FolderPath: folder})
+	}
+	if len(entries) == 0 {
+		_ = c.Error(errors.NewBadRequestError("没有可下载的文件"))
+		return
+	}
+	if !tryAcquireBatchDownloadSlot() {
+		_ = c.Error(errors.NewTooManyRequestsError("当前下载任务过多，请稍后重试"))
+		return
+	}
+	defer releaseBatchDownloadSlot()
+
+	// Build the archive in a temp file first so a read failure never returns a
+	// truncated ZIP, mirroring BatchDownloadKnowledge.
+	archive, err := os.CreateTemp("", "weknora-universal-download-*.zip")
+	if err != nil {
+		_ = c.Error(errors.NewInternalServerError("无法创建下载压缩包，请稍后重试"))
+		return
+	}
+	archivePath := archive.Name()
+	defer func() {
+		_ = archive.Close()
+		_ = os.Remove(archivePath)
+	}()
+	if err := writeKnowledgeDownloadArchive(
+		ctx, archive, entries, h.knowledgeService.GetKnowledgeFile, maxBatchDownloadBytes,
+	); err != nil {
+		mapped := mapKnowledgeDownloadError(err)
+		if appErr, ok := errors.IsAppError(mapped); !ok || appErr.HTTPCode >= 500 {
+			logger.ErrorWithFields(ctx, err, nil)
+		}
+		_ = c.Error(mapped)
+		return
+	}
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		_ = c.Error(errors.NewInternalServerError("无法读取下载压缩包，请稍后重试"))
+		return
+	}
+	filename := sanitizeDownloadFileName(batch.DisplayName)
+	if !strings.HasSuffix(strings.ToLower(filename), ".zip") {
+		filename += ".zip"
+	}
+	if err := filetransport.Serve(c.Writer, c.Request, archive, filetransport.Options{
+		Filename: filename, Download: true, ContentType: "application/zip", CacheControl: "private, no-store",
+	}); err != nil {
+		logger.Errorf(ctx, "Failed to send universal doc archive: %v", err)
+	}
 }
 
 type setBindingsBody struct {

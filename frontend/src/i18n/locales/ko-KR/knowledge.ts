@@ -10,7 +10,14 @@ export default {
     empty: '아직 범용 문서가 없습니다. 오른쪽 위의 「범용 문서 추가」를 클릭해 업로드하세요.',
     uploaded: '업로드되었습니다. 적용할 지식 베이스를 선택하세요',
     docCount: '문서 {count}개',
-    boundCount: '지식 베이스 {count}개에 바인딩됨'
+    boundCount: '지식 베이스 {count}개에 바인딩됨',
+    unbound: '지식 베이스 미바인딩',
+    backToAll: '전체로 돌아가기',
+    folderEmpty: '이 폴더에는 아직 문서가 없습니다.',
+    emptyBatch: '이 문서는 아직 준비되지 않아 미리 볼 수 없습니다.',
+    download: '다운로드',
+    downloadFailed: '다운로드 실패',
+    uploadedSkipped: '업로드되었습니다. 중복 파일 {count}개를 건너뛰었습니다.'
   },
   upload: {
     uploadDocument: '문서 업로드',

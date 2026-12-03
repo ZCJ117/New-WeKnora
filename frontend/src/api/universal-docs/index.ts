@@ -1,4 +1,4 @@
-import { get, put, del, postUpload } from '@/utils/request'
+import { get, getDown, put, del, postUpload } from '@/utils/request'
 import { buildFileFormData, buildFolderFormData } from './formData'
 
 export interface UniversalDocBatchView {
@@ -8,10 +8,33 @@ export interface UniversalDocBatchView {
   document_count: number
   bound_kb_ids: string[]
   created_at: string
+  // Explicit members of a file batch, so the download action needs no extra
+  // round trip. Folder batches resolve membership by prefix and omit this.
+  document_ids?: string[]
+}
+
+// One document inside a batch. The fields mirror the knowledge columns the
+// 本空间 card list already reads, so the panel can reuse its preview path.
+export interface UniversalDocDocumentView {
+  id: string
+  knowledge_base_id: string
+  title: string
+  file_name: string
+  file_type: string
+  file_size: number
+  parse_status: string
+  enable_status: string
+  relative_path: string
+  created_at: string
+  updated_at: string
 }
 
 export function listUniversalBatches() {
   return get<UniversalDocBatchView[]>('/api/v1/universal-docs')
+}
+
+export function listUniversalBatchDocuments(batchId: string) {
+  return get<UniversalDocDocumentView[]>(`/api/v1/universal-docs/${batchId}/documents`)
 }
 
 export function uploadUniversalFile(
@@ -29,6 +52,12 @@ export function uploadUniversalFolder(
   onProgress?: (e: any) => void,
 ) {
   return postUpload('/api/v1/universal-docs/folder', buildFolderFormData(files, folderName), onProgress)
+}
+
+// Folder batches download as a ZIP with their inner structure preserved; the
+// endpoint reuses the knowledge-base batch-download helpers (本空间 parity).
+export function downloadUniversalBatch(batchId: string): Promise<Blob> {
+  return getDown(`/api/v1/universal-docs/${encodeURIComponent(batchId)}/download`)
 }
 
 export function setUniversalBindings(batchId: string, kbIds: string[]) {

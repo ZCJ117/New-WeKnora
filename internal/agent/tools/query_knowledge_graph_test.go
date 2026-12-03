@@ -52,6 +52,12 @@ func (s *stubKnowledgeBaseService) ListKnowledgeBasesByTenantID(context.Context,
 	return nil, nil
 }
 
+func (s *stubKnowledgeBaseService) ListKnowledgeBasesByProject(
+	context.Context, uint64, string, bool,
+) ([]*types.KnowledgeBase, error) {
+	return nil, nil
+}
+
 func (s *stubKnowledgeBaseService) UpdateKnowledgeBase(
 	context.Context,
 	string,
@@ -59,6 +65,7 @@ func (s *stubKnowledgeBaseService) UpdateKnowledgeBase(
 	string,
 	*types.KnowledgeBaseConfig,
 	*types.VLMConfig,
+	*string,
 ) (*types.KnowledgeBase, error) {
 	return nil, nil
 }
