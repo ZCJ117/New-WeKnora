@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	"github.com/Tencent/WeKnora/internal/config"
@@ -69,8 +70,11 @@ type knowledgeService struct {
 	graphEngine     interfaces.RetrieveGraphRepository
 	redisClient     *redis.Client
 	kbShareService  interfaces.KBShareService
-	imageResolver   *docparser.ImageResolver
-	taskPendingRepo interfaces.TaskPendingOpsRepository
+	// universalDocRepo backs the read fallback for documents published through
+	// universal-document batches (GetKnowledgeBatchWithSharedAccess).
+	universalDocRepo interfaces.UniversalDocRepository
+	imageResolver    *docparser.ImageResolver
+	taskPendingRepo  interfaces.TaskPendingOpsRepository
 
 	// In-memory fallbacks for Lite mode (no Redis)
 	memFAQProgress      sync.Map // taskID -> *types.FAQImportProgress
@@ -119,6 +123,7 @@ func NewKnowledgeService(
 	ownership retriever.TenantStoreOwnership,
 	redisClient *redis.Client,
 	kbShareService interfaces.KBShareService,
+	universalDocRepo interfaces.UniversalDocRepository,
 	imageResolver *docparser.ImageResolver,
 	wikiRepo interfaces.WikiPageRepository,
 	wikiService interfaces.WikiPageService,
@@ -127,33 +132,34 @@ func NewKnowledgeService(
 	audit interfaces.AuditLogService,
 ) (interfaces.KnowledgeService, error) {
 	return &knowledgeService{
-		config:          config,
-		repo:            repo,
-		kbService:       kbService,
-		tenantRepo:      tenantRepo,
-		tenantService:   tenantService,
-		documentReader:  documentReader,
-		chunkService:    chunkService,
-		chunkRepo:       chunkRepo,
-		tagRepo:         tagRepo,
-		tagService:      tagService,
-		fileSvc:         fileSvc,
-		storageResolver: storageResolver,
-		resourceCatalog: resourceCatalog,
-		modelService:    modelService,
-		task:            task,
-		taskInspector:   taskInspector,
-		graphEngine:     graphEngine,
-		retrieveEngine:  retrieveEngine,
-		ownership:       ownership,
-		redisClient:     redisClient,
-		kbShareService:  kbShareService,
-		imageResolver:   imageResolver,
-		wikiRepo:        wikiRepo,
-		wikiService:     wikiService,
-		taskPendingRepo: taskPendingRepo,
-		spanTracker:     spanTracker,
-		audit:           audit,
+		config:           config,
+		repo:             repo,
+		kbService:        kbService,
+		tenantRepo:       tenantRepo,
+		tenantService:    tenantService,
+		documentReader:   documentReader,
+		chunkService:     chunkService,
+		chunkRepo:        chunkRepo,
+		tagRepo:          tagRepo,
+		tagService:       tagService,
+		fileSvc:          fileSvc,
+		storageResolver:  storageResolver,
+		resourceCatalog:  resourceCatalog,
+		modelService:     modelService,
+		task:             task,
+		taskInspector:    taskInspector,
+		graphEngine:      graphEngine,
+		retrieveEngine:   retrieveEngine,
+		ownership:        ownership,
+		redisClient:      redisClient,
+		kbShareService:   kbShareService,
+		universalDocRepo: universalDocRepo,
+		imageResolver:    imageResolver,
+		wikiRepo:         wikiRepo,
+		wikiService:      wikiService,
+		taskPendingRepo:  taskPendingRepo,
+		spanTracker:      spanTracker,
+		audit:            audit,
 	}, nil
 }
 
@@ -972,6 +978,30 @@ func (s *knowledgeService) GetKnowledgeBatchWithSharedAccess(ctx context.Context
 		}
 		allowed, err := permissions.Check(k.KnowledgeBaseID, k.TenantID, types.OrgRoleViewer)
 		if err == nil && allowed {
+			ownList = append(ownList, k)
+			foundSet[k.ID] = true
+			return
+		}
+		// A denied API-key scope is not something the universal fallback may
+		// override; only an ordinary share denial can be re-checked here.
+		if err != nil || s.universalDocRepo == nil || s.kbService == nil {
+			return
+		}
+		kb, kbErr := s.kbService.GetKnowledgeBaseByID(ctx, k.KnowledgeBaseID)
+		if kbErr != nil || kb == nil {
+			return
+		}
+		_, universalErr := access.ResolveUniversalKnowledge(
+			ctx,
+			access.KBRequest{Caller: types.CallerFromContext(ctx)},
+			k,
+			kb,
+			types.OrgRoleViewer,
+			s.universalDocRepo,
+			s.kbService,
+			s.kbShareService,
+		)
+		if universalErr == nil {
 			ownList = append(ownList, k)
 			foundSet[k.ID] = true
 		}

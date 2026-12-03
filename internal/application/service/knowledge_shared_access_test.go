@@ -9,6 +9,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -16,6 +17,18 @@ import (
 
 type fakeKBShareService struct {
 	allowedKBs map[string]bool
+	// targetKBs answers GetKnowledgeBaseByID for binding-target lookups of
+	// ResolveUniversalKnowledge; nil for tests that never reach that path.
+	targetKBs map[string]*types.KnowledgeBase
+}
+
+func (f *fakeKBShareService) GetKnowledgeBaseByID(
+	_ context.Context, id string,
+) (*types.KnowledgeBase, error) {
+	if kb := f.targetKBs[id]; kb != nil {
+		return kb, nil
+	}
+	return nil, repository.ErrKnowledgeBaseNotFound
 }
 
 func (f *fakeKBShareService) ShareKnowledgeBase(context.Context, string, string, string, uint64, types.OrgMemberRole) (*types.KnowledgeBaseShare, error) {
@@ -225,4 +238,106 @@ func TestResolveKBReadTenantPreservesServiceBoundary(t *testing.T) {
 	tenant, err = resolveKBReadTenant(ctx, kb, nil)
 	require.NoError(t, err, "a service execution context already scoped to the KB remains usable")
 	require.Equal(t, uint64(2), tenant)
+}
+
+type fakeUniversalDocRepoForSharedAccess struct {
+	interfaces.UniversalDocRepository
+	batches  map[string][]*types.UniversalDocBatch
+	bindings map[string][]*types.UniversalDocBinding
+}
+
+func (f *fakeUniversalDocRepoForSharedAccess) ListBatchesByKnowledge(
+	_ context.Context, _ uint64, knowledgeID, _ string,
+) ([]*types.UniversalDocBatch, error) {
+	return f.batches[knowledgeID], nil
+}
+
+func (f *fakeUniversalDocRepoForSharedAccess) ListBindingsByBatch(
+	_ context.Context, batchID string,
+) ([]*types.UniversalDocBinding, error) {
+	return f.bindings[batchID], nil
+}
+
+type sharedAccessKBService struct {
+	interfaces.KnowledgeBaseService
+	kbs map[string]*types.KnowledgeBase
+}
+
+func (s *sharedAccessKBService) GetKnowledgeBaseByID(
+	_ context.Context, id string,
+) (*types.KnowledgeBase, error) {
+	if kb := s.kbs[id]; kb != nil {
+		return kb, nil
+	}
+	return nil, repository.ErrKnowledgeBaseNotFound
+}
+
+func newUniversalSharedAccessService(
+	t *testing.T,
+	allowed map[string]bool, batches map[string][]*types.UniversalDocBatch,
+	bindings map[string][]*types.UniversalDocBinding,
+) (*knowledgeService, *gorm.DB) {
+	t.Helper()
+	db := setupKnowledgeSharedAccessDB(t)
+	kbService := &sharedAccessKBService{kbs: map[string]*types.KnowledgeBase{
+		"ukb":       {ID: "ukb", TenantID: 2, Name: types.UniversalDocsKBName, IsTemporary: true},
+		"kb-shared": {ID: "kb-shared", TenantID: 1, Name: "shared"},
+	}}
+	return &knowledgeService{
+		repo:           repository.NewKnowledgeRepository(db),
+		kbShareService: &universalShareLookup{fakeKBShareService: fakeKBShareService{allowedKBs: allowed}, kbService: kbService},
+		kbService:      kbService,
+		universalDocRepo: &fakeUniversalDocRepoForSharedAccess{
+			batches: batches, bindings: bindings,
+		},
+	}, db
+}
+
+func TestGetKnowledgeBatchWithSharedAccess_IncludesBoundUniversalDocs(t *testing.T) {
+	svc, db := newUniversalSharedAccessService(t,
+		map[string]bool{"kb-shared": true},
+		map[string][]*types.UniversalDocBatch{"ud1": {{ID: "b1", TenantID: 2}}},
+		map[string][]*types.UniversalDocBinding{"b1": {{BatchID: "b1", TargetKBID: "kb-shared"}}},
+	)
+	seedKnowledge(t, db, &types.Knowledge{ID: "ud1", TenantID: 2, KnowledgeBaseID: "ukb"})
+
+	got, err := svc.GetKnowledgeBatchWithSharedAccess(newSharedAccessContext(), 1, []string{"ud1"})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "ud1", got[0].ID)
+}
+
+func TestGetKnowledgeBatchWithSharedAccess_ExcludesUnboundUniversalDocs(t *testing.T) {
+	svc, db := newUniversalSharedAccessService(t,
+		map[string]bool{},
+		map[string][]*types.UniversalDocBatch{"ud1": {{ID: "b1", TenantID: 2}}},
+		map[string][]*types.UniversalDocBinding{"b1": {{BatchID: "b1", TargetKBID: "kb-unshared"}}},
+	)
+	seedKnowledge(t, db, &types.Knowledge{ID: "ud1", TenantID: 2, KnowledgeBaseID: "ukb"})
+
+	got, err := svc.GetKnowledgeBatchWithSharedAccess(newSharedAccessContext(), 1, []string{"ud1"})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+// universalShareLookup is the request's share service and also the hidden KB's
+// stored share service, the seam ResolveUniversalKnowledge delegates to. It
+// answers that seam's grant check and binding-target KB lookup explicitly
+// (production wires non-nil implementations, so the fixture must not lean on
+// embedded-interface nil methods).
+type universalShareLookup struct {
+	fakeKBShareService
+	kbService *sharedAccessKBService
+}
+
+func (f *universalShareLookup) CheckTenantKBPermission(
+	_ context.Context, kbID string, _ uint64, _ types.TenantRole,
+) (types.OrgMemberRole, bool, error) {
+	return types.OrgRoleViewer, f.allowedKBs[kbID], nil
+}
+
+func (f *universalShareLookup) GetKnowledgeBaseByID(
+	ctx context.Context, id string,
+) (*types.KnowledgeBase, error) {
+	return f.kbService.GetKnowledgeBaseByID(ctx, id)
 }
