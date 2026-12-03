@@ -46,6 +46,7 @@ type RouterParams struct {
 	KBHandler                    *handler.KnowledgeBaseHandler
 	ProjectHandler               *handler.ProjectHandler
 	UniversalDocHandler          *handler.UniversalDocHandler
+	UniversalDocService          interfaces.UniversalDocService
 	GraphSearchHandler           *handler.GraphSearchHandler
 	KnowledgeHandler             *handler.KnowledgeHandler
 	TenantHandler                *handler.TenantHandler
@@ -254,6 +255,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			params.ChunkService,
 			params.KBShareService,
 			params.AgentShareService,
+			params.UniversalDocService,
 		)
 
 		// API-key gate: single authority for X-API-Key principals. Runs

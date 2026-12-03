@@ -141,6 +141,9 @@ type rbacGuards struct {
 	chunkService      middleware.ChunkLookup
 	kbShareService    interfaces.KBShareService
 	agentShareService interfaces.AgentShareService
+	// universalDocAccess authorizes hidden universal-KB documents through the
+	// batches that bind them to an accessible target KB.
+	universalDocAccess middleware.UniversalKnowledgeAccess
 
 	// apiKeyAuthorizer is the single source of truth for which routes an
 	// X-API-Key principal may call. Routes opt in via the apiKeyGroup
@@ -163,6 +166,7 @@ func newRBACGuards(
 	chunkService interfaces.ChunkService,
 	kbShareService interfaces.KBShareService,
 	agentShareService interfaces.AgentShareService,
+	universalDocService interfaces.UniversalDocService,
 ) *rbacGuards {
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	if kbHandler != nil {
@@ -187,6 +191,9 @@ func newRBACGuards(
 	g.chunkService = chunkService
 	g.kbShareService = kbShareService
 	g.agentShareService = agentShareService
+	if universalDocService != nil {
+		g.universalDocAccess = universalDocService
+	}
 	return g
 }
 
@@ -603,6 +610,40 @@ func (g *rbacGuards) KBAccessWriteFromKnowledgeIDParam(param string) gin.Handler
 		g.kbService,
 		g.kbShareService,
 		g.agentShareService,
+		g.cfg,
+	)
+}
+
+// KBAccessReadFromKnowledgeIDParamWithUniversal mirrors
+// KBAccessReadFromKnowledgeIDParam but additionally authorizes documents whose
+// hidden universal-doc batches are bound to a KB the caller can read. Use only
+// on read routes; mutation routes keep the plain guard so foreign universal
+// documents stay read-only.
+func (g *rbacGuards) KBAccessReadFromKnowledgeIDParamWithUniversal(param string) gin.HandlerFunc {
+	return middleware.RequireKBAccessFromKnowledgeID(
+		param,
+		types.OrgRoleViewer,
+		g.knowledgeService,
+		g.kbService,
+		g.kbShareService,
+		g.agentShareService,
+		g.universalDocAccess,
+		g.cfg,
+	)
+}
+
+// KBAccessWriteFromKnowledgeIDParamWithUniversal is the editor-level variant,
+// used only by GET /knowledge/:id/download so published universal documents
+// follow the same original-file boundary as ordinary KB documents.
+func (g *rbacGuards) KBAccessWriteFromKnowledgeIDParamWithUniversal(param string) gin.HandlerFunc {
+	return middleware.RequireKBAccessFromKnowledgeID(
+		param,
+		types.OrgRoleEditor,
+		g.knowledgeService,
+		g.kbService,
+		g.kbShareService,
+		g.agentShareService,
+		g.universalDocAccess,
 		g.cfg,
 	)
 }

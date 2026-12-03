@@ -243,6 +243,137 @@ func RequireKBAccess(
 	}
 }
 
+// UniversalKnowledgeAccess resolves read access to a document stored in a
+// hidden universal-docs KB by following the batches containing it to the
+// target KBs they are bound to. Implemented by the universal-doc service; the
+// tuple keeps this package free of a service dependency.
+type UniversalKnowledgeAccess interface {
+	ResolveKnowledgeAccess(ctx context.Context, caller types.Caller, knowledge *types.Knowledge,
+		kb *types.KnowledgeBase, required types.OrgMemberRole) (uint64, types.OrgMemberRole, error)
+}
+
+// RequireKBAccessFromKnowledgeID is RequireKBAccess specialised for routes
+// addressed by a knowledge/document id. It first resolves the document's KB
+// through the ordinary policy (own / org-shared / shared agent); only when that
+// denies with ErrForbidden does it ask the injected universal-doc resolver,
+// which authorizes hidden-KB documents whose batches are bound to a KB the
+// caller can reach. All other error mapping matches RequireKBAccess.
+func RequireKBAccessFromKnowledgeID(
+	knowledgeParam string,
+	requiredPermission types.OrgMemberRole,
+	kgService KnowledgeLookup,
+	kbService KBLookup,
+	kbShareService interfaces.KBShareService,
+	agentShareService interfaces.AgentShareService,
+	universal UniversalKnowledgeAccess,
+	cfg *config.Config,
+) gin.HandlerFunc {
+	warnOnNilConfig(cfg)
+	return func(c *gin.Context) {
+		knowledgeID := c.Param(knowledgeParam)
+		if knowledgeID == "" {
+			_ = c.Error(apperrors.NewBadRequestError("missing " + knowledgeParam + " in path"))
+			c.Abort()
+			return
+		}
+		ctx := c.Request.Context()
+		knowledge, err := kgService.GetKnowledgeByIDOnly(ctx, knowledgeID)
+		if err != nil {
+			if isResourceNotFound(err) {
+				_ = c.Error(apperrors.NewNotFoundError("Knowledge not found"))
+			} else {
+				logger.ErrorWithFields(ctx, err, nil)
+				_ = c.Error(apperrors.NewServiceUnavailableError("cannot verify KB access right now"))
+			}
+			c.Abort()
+			return
+		}
+		if knowledge == nil {
+			_ = c.Error(apperrors.NewNotFoundError("Knowledge not found"))
+			c.Abort()
+			return
+		}
+		if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, knowledge.KnowledgeBaseID); err != nil {
+			_ = c.Error(err)
+			c.Abort()
+			return
+		}
+		grant, err := resolveKnowledgeKBAccess(
+			ctx, c, knowledge, requiredPermission,
+			kbService, kbShareService, agentShareService, universal,
+		)
+		switch {
+		case stderrors.Is(err, access.ErrUnauthorized):
+			_ = c.Error(apperrors.NewUnauthorizedError("Unauthorized"))
+			c.Abort()
+			return
+		case stderrors.Is(err, access.ErrNotFound):
+			_ = c.Error(apperrors.NewNotFoundError("knowledge base not found"))
+			c.Abort()
+			return
+		case stderrors.Is(err, access.ErrForbidden):
+			_ = c.Error(apperrors.NewForbiddenError("Permission denied to access this knowledge base"))
+			c.Abort()
+			return
+		case stderrors.Is(err, access.ErrInvalidAgentSource):
+			_ = c.Error(apperrors.NewBadRequestError("invalid agent_source_tenant_id"))
+			c.Abort()
+			return
+		case err != nil:
+			logger.ErrorWithFields(ctx, err, nil)
+			_ = c.Error(apperrors.NewServiceUnavailableError("cannot verify KB access right now"))
+			c.Abort()
+			return
+		}
+		c.Set(KBAccessContextKey, grant)
+		c.Request = c.Request.WithContext(grant.Context(ctx))
+		c.Next()
+	}
+}
+
+func resolveKnowledgeKBAccess(
+	ctx context.Context,
+	c *gin.Context,
+	knowledge *types.Knowledge,
+	required types.OrgMemberRole,
+	kbService KBLookup,
+	kbShareService interfaces.KBShareService,
+	agentShareService interfaces.AgentShareService,
+	universal UniversalKnowledgeAccess,
+) (*KBAccess, error) {
+	request := KBAccessRequest(c)
+	if request.Caller.TenantID == 0 {
+		return nil, access.ErrUnauthorized
+	}
+	kb, err := kbService.GetKnowledgeBaseByID(ctx, knowledge.KnowledgeBaseID)
+	if err != nil {
+		if stderrors.Is(err, apprepo.ErrKnowledgeBaseNotFound) {
+			return nil, access.ErrNotFound
+		}
+		return nil, err
+	}
+	grant, err := access.ResolveKB(ctx, request, kb, required, kbShareService, agentShareService)
+	if err == nil {
+		return grant, nil
+	}
+	if !stderrors.Is(err, access.ErrForbidden) || universal == nil {
+		return nil, err
+	}
+	tenantID, permission, fallbackErr := universal.ResolveKnowledgeAccess(
+		ctx, request.Caller, knowledge, kb, required,
+	)
+	if fallbackErr != nil {
+		if stderrors.Is(fallbackErr, access.ErrForbidden) {
+			return nil, err
+		}
+		return nil, fallbackErr
+	}
+	return &KBAccess{
+		KnowledgeBase: kb, Caller: request.Caller.Normalize(),
+		EffectiveTenantID: tenantID, Permission: permission,
+	}, nil
+}
+
 // KBAccessRequest captures caller identity before a guard scopes the request
 // context to a shared resource. The stored grant also supports nested guards.
 func KBAccessRequest(c *gin.Context) access.KBRequest {
