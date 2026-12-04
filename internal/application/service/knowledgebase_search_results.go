@@ -29,6 +29,19 @@ func lifecycleAllowFilter(includeStates []string) func(k *types.Knowledge, now t
 	}
 }
 
+// qualityAllowFilter returns a predicate deciding whether a document may be
+// recalled under the KB's quality gate. When the gate is off it always allows;
+// when on it blocks only documents whose quality_status is "fail". The empty
+// string (never checked) and "unknown" (check failed) are always allowed.
+func qualityAllowFilter(enforced bool) func(k *types.Knowledge) bool {
+	if !enforced {
+		return func(*types.Knowledge) bool { return true }
+	}
+	return func(k *types.Knowledge) bool {
+		return k.QualityStatus != types.QualityStatusFail
+	}
+}
+
 // processSearchResults handles the processing of search results, optimizing database queries.
 func (s *knowledgeBaseService) processSearchResults(ctx context.Context,
 	chunks []*types.IndexWithScore,
@@ -74,6 +87,10 @@ func (s *knowledgeBaseService) processSearchResultsAtRevisions(
 	// those hits before they can take a result slot or supply enrichment.
 	now := time.Now()
 	allow := lifecycleAllowFilter(includeStates)
+	qualityEnforced, err := s.qualityEnforcedByKB(ctx, knowledgeMap)
+	if err != nil {
+		return nil, err
+	}
 	candidates := make([]*types.IndexWithScore, 0, len(chunks))
 	chunkIDs := make([]string, 0, len(chunks))
 	for _, chunk := range chunks {
@@ -82,6 +99,9 @@ func (s *knowledgeBaseService) processSearchResultsAtRevisions(
 			continue
 		}
 		if !allow(knowledge, now) {
+			continue
+		}
+		if !qualityAllowFilter(qualityEnforced[knowledge.KnowledgeBaseID])(knowledge) {
 			continue
 		}
 		candidates = append(candidates, chunk)
@@ -464,4 +484,41 @@ func (s *knowledgeBaseService) isSearchableChunk(chunk *types.Chunk) bool {
 		types.ChunkTypeFAQ,
 		types.ChunkTypeImageOCR, types.ChunkTypeImageCaption, types.ChunkTypeImageVector,
 	}, chunk.ChunkType)
+}
+
+// qualityEnforcedByKB batch-loads which knowledge bases enforce the quality
+// gate, keyed by KB id. Only KBs whose config sets gate_mode=enforce appear as
+// true. One query per search.
+func (s *knowledgeBaseService) qualityEnforcedByKB(
+	ctx context.Context, knowledgeMap map[string]*types.Knowledge,
+) (map[string]bool, error) {
+	ids := make([]string, 0, len(knowledgeMap))
+	seen := make(map[string]struct{}, len(knowledgeMap))
+	for _, k := range knowledgeMap {
+		if k == nil {
+			continue
+		}
+		if _, ok := seen[k.KnowledgeBaseID]; !ok {
+			seen[k.KnowledgeBaseID] = struct{}{}
+			ids = append(ids, k.KnowledgeBaseID)
+		}
+	}
+	out := make(map[string]bool, len(ids))
+	// Without a KB repository the gate cannot be resolved; default to off,
+	// matching pre-gate behavior. Production services always hold s.repo.
+	if len(ids) == 0 || s.repo == nil {
+		return out, nil
+	}
+	// knowledgeBaseService holds its own repo (s.repo), not a kbService. Batch
+	// load the KB rows directly.
+	kbs, err := s.repo.GetKnowledgeBaseByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, kb := range kbs {
+		if kb != nil && kb.QualityConfig.EffectiveGateMode() == "enforce" {
+			out[kb.ID] = true
+		}
+	}
+	return out, nil
 }
