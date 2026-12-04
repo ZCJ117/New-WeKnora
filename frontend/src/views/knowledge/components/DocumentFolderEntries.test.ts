@@ -12,6 +12,7 @@ import * as files from '../../../utils/files.ts'
 import * as referenceSources from '../../../utils/referenceSources.ts'
 import * as processingStall from '../../../utils/knowledgeProcessingStall.ts'
 import * as knowledgeLifecycle from '../../../utils/knowledgeLifecycle.ts'
+import * as knowledgeQuality from '../../../utils/knowledgeQuality.ts'
 
 /**
  * The document list and card grid are rendered for real here: the SFC is
@@ -77,6 +78,7 @@ function loadView(file: URL, extraDependencies: Record<string, unknown> = {}): a
     '@/utils/referenceSources': referenceSources,
     '@/utils/knowledgeProcessingStall': processingStall,
     '@/utils/knowledgeLifecycle': knowledgeLifecycle,
+    '@/utils/knowledgeQuality': knowledgeQuality,
     './KnowledgeTagPopover.vue': noopComponent,
     './DocumentFileIcon.vue': noopComponent,
     './DocumentActionMenu.vue': noopComponent,

@@ -310,7 +310,7 @@ watch(
 
 .ov-error-text {
   flex: 1;
-  font-size: 14px;
+  font-size: var(--app-text-base);
 }
 
 .ov-passrate {
@@ -322,19 +322,19 @@ watch(
 }
 
 .ov-big {
-  font-size: 32px;
+  font-size: var(--app-text-4xl);
   font-weight: 700;
 }
 
 .ov-counts {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 
 .ov-dist {
   display: flex;
   height: 10px;
-  border-radius: 5px;
+  border-radius: var(--app-radius-xs);
   overflow: hidden;
   margin-bottom: 8px;
 }
@@ -353,7 +353,7 @@ watch(
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 16px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 
@@ -378,7 +378,7 @@ watch(
 }
 
 .ov-gate-label {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   color: var(--td-text-color-secondary);
 }
 
@@ -396,7 +396,7 @@ watch(
   align-items: center;
   gap: 8px;
   padding: 4px 0;
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .ov-row-name {
@@ -409,7 +409,7 @@ watch(
 .ov-bar {
   flex: 1;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--app-radius-xs);
   background: var(--td-component-stroke);
   overflow: hidden;
 }
@@ -444,7 +444,7 @@ watch(
 }
 
 .ov-fail-id {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   font-family: var(--app-font-family-mono, monospace);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -452,7 +452,7 @@ watch(
 }
 
 .ov-fail-meta {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 

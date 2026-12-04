@@ -199,7 +199,7 @@ watch(
 
 .q-error-text {
   flex: 1;
-  font-size: 14px;
+  font-size: var(--app-text-base);
 }
 
 .q-header {
@@ -217,7 +217,7 @@ watch(
 
 .q-type,
 .q-time {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   color: var(--td-text-color-secondary);
 }
 
@@ -230,7 +230,7 @@ watch(
 }
 
 .q-group-count {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   font-weight: 400;
   color: var(--td-text-color-placeholder);
 }
@@ -251,7 +251,7 @@ watch(
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--app-text-base);
   word-break: break-word;
 }
 
@@ -261,13 +261,13 @@ watch(
 
 .q-line {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-placeholder);
 }
 
 .q-issue-suggest {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 
