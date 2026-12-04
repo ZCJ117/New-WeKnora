@@ -614,6 +614,15 @@ func (s *knowledgeService) executeKnowledgeDelete(plan *knowledgeDeletePlan, sin
 			logger.Warnf(ctx, "Failed to delete tag relations for knowledge %s: %v", knowledgeID, err)
 		}
 	}
+	// Soft-delete quality reports alongside the document (spec §3.5). Best-effort:
+	// a missing report or a transient error must not block the document delete.
+	if s.qualityRepo != nil {
+		for _, knowledgeID := range ids {
+			if err := s.qualityRepo.DeleteByKnowledgeID(ctx, knowledgeID); err != nil {
+				logger.Warnf(ctx, "Failed to delete quality report for knowledge %s: %v", knowledgeID, err)
+			}
+		}
+	}
 	// 6. Delete the knowledge rows FIRST, then drop their physical files. See
 	// Deferring file removal until the rows are
 	// gone avoids "file missing but row present" zombies that break reparse /
