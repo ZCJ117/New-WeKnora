@@ -60,11 +60,11 @@ func TestReadRetrievalMetaKindAndIDs(t *testing.T) {
 // inline-only output (no Data["retrieval_meta"]) fails here.
 func TestReadDocumentExecutePublishesRetrievalMetaPerKind(t *testing.T) {
 	cases := []struct {
-		name      string
-		args      string
-		kind      string
-		query     string
-		wantCount int
+		name       string
+		args       string
+		kind       string
+		query      string
+		wantCount  int
 		wantFirst  []string // leading chunk IDs, checked when non-empty
 		wantChunkN int      // len(ChunkIDs) when it differs from the match count
 	}{

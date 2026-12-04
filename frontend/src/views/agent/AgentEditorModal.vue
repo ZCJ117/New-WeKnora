@@ -3713,7 +3713,8 @@ watch(() => props.visible, async (val) => {
       // 不补成 true 的话开关会显示为"关"，用户随手一存就真的把记忆关了。
       if (agentData.config.memory_enabled == null) agentData.config.memory_enabled = true;
 
-      // 兼容旧数据：如果没有 agent_mode 字段，根据 allowed_tools 推断
+      // 兼容旧数据：只有缺少 agent_mode 字段时才根据 allowed_tools 推断。
+      // 已显式保存的 deep-retrieval 必须保留，不能被推断成 smart-reasoning。
       if (!agentData.config.agent_mode) {
         const isAgent = agentData.config.max_iterations < 0 || agentData.config.max_iterations > 1 || (agentData.config.allowed_tools && agentData.config.allowed_tools.length > 0);
         agentData.config.agent_mode = isAgent ? 'smart-reasoning' : 'quick-answer';

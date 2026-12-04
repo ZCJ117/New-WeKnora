@@ -50,12 +50,15 @@ const DefaultDeepRetrievalMaxIterations = 12
 // DeepRetrievalConfig is shared by persisted CustomAgentConfig and the runtime
 // AgentConfig. Zero values are filled by NormalizeDeepRetrievalConfig.
 type DeepRetrievalConfig struct {
-	MaxRetrievalRounds  int     `json:"max_retrieval_rounds,omitempty"`
-	MaxRetrievalCalls   int     `json:"max_retrieval_calls,omitempty"`
-	RetrievalTimeoutSec int     `json:"retrieval_timeout_sec,omitempty"`
-	MinEvidenceScore    float64 `json:"min_evidence_score,omitempty"`
-	StaleRounds         int     `json:"stale_rounds,omitempty"`
-	MaxGateRetries      int     `json:"max_gate_retries,omitempty"`
+	MaxRetrievalRounds  int `json:"max_retrieval_rounds,omitempty"`
+	MaxRetrievalCalls   int `json:"max_retrieval_calls,omitempty"`
+	RetrievalTimeoutSec int `json:"retrieval_timeout_sec,omitempty"`
+	// MinEvidenceScore is the best-evidence floor for the citation gate.
+	// Zero or negative is treated as unset and normalized to 0.3; 0 cannot
+	// disable the gate.
+	MinEvidenceScore float64 `json:"min_evidence_score,omitempty"`
+	StaleRounds      int     `json:"stale_rounds,omitempty"`
+	MaxGateRetries   int     `json:"max_gate_retries,omitempty"`
 }
 
 // DefaultDeepRetrievalConfig returns the spec defaults.

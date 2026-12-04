@@ -59,7 +59,9 @@ func (e *AgentEngine) Resume(
 			}
 			return "collaboration"
 		}(), snap.CurrentRound+1)
-	defer e.toolRegistry.Cleanup(ctx)
+	if e.toolRegistry != nil {
+		defer e.toolRegistry.Cleanup(ctx)
+	}
 
 	state := &types.AgentState{
 		RoundSteps:    append([]types.AgentStep{}, snap.CompletedSteps...),

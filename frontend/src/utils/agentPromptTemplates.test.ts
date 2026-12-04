@@ -14,9 +14,9 @@ const templates: PromptTemplatesConfig = {
 }
 
 test('untouched templates round trip as references and follow updates in both modes', () => {
-  for (const agent_mode of ['smart-reasoning', 'quick-answer'] as const) {
+  for (const agent_mode of ['smart-reasoning', 'deep-retrieval', 'quick-answer'] as const) {
     const input: CustomAgentConfig = {
-      agent_mode, system_prompt: agent_mode === 'smart-reasoning' ? 'Wiki workflow' : 'QA default',
+      agent_mode, system_prompt: agent_mode === 'quick-answer' ? 'QA default' : 'Wiki workflow',
       context_template: '{{contexts}}', rewrite_prompt_system: 'Rewrite default', rewrite_prompt_user: '{{query}}',
       fallback_prompt: 'Fallback {{query}}',
     }
@@ -28,7 +28,7 @@ test('untouched templates round trip as references and follow updates in both mo
     assert.equal(saved.fallback_prompt, '')
     assert.equal(hydrateAgentPromptRefs(saved, templates).system_prompt, input.system_prompt)
     const updated = structuredClone(templates)
-    const list = agent_mode === 'smart-reasoning' ? updated.agent_system_prompt! : updated.system_prompt
+    const list = agent_mode === 'quick-answer' ? updated.system_prompt : updated.agent_system_prompt!
     list.find(t => t.id === saved.system_prompt_id)!.content = 'Updated template'
     assert.equal(hydrateAgentPromptRefs(saved, updated).system_prompt, 'Updated template')
     assert.notEqual(input.system_prompt, '', 'serialization must not alter the visible textarea')

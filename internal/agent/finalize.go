@@ -262,12 +262,45 @@ func (e *AgentEngine) handleMaxIterations(
 		"max":        e.config.MaxIterations,
 	})
 
+	// A Deep run that never gathered enough evidence must not let the
+	// synthesis present whatever it has as a supported answer. Mark the run
+	// degraded and tell the model to degrade explicitly; if the synthesis
+	// still comes back empty, answer with the no-citation template rather
+	// than a generic apology.
+	deepDegraded := e.deep != nil && !e.deep.EvidenceSufficient()
+	if deepDegraded {
+		e.retrievalHalted = true
+		e.deepDegraded = true
+		e.deep.MarkDegraded()
+		messages = append(append([]chat.Message(nil), messages...),
+			chat.Message{Role: "user", Content: e.deep.DegradeInstruction()})
+	}
+
 	// Stream final answer generation through EventBus
 	if err := e.streamFinalAnswerToEventBus(ctx, query, state, sessionID, messages); err != nil {
 		logger.Errorf(ctx, "Failed to synthesize final answer: %v", err)
 		common.PipelineError(ctx, "Agent", "final_answer_failed", map[string]interface{}{
 			"error": err.Error(),
+			"deep":  deepDegraded,
 		})
+		if deepDegraded && ctx.Err() == nil {
+			// A failed attempt with an empty visible answer streamed nothing;
+			// emit the template as the turn's sole terminal answer and close
+			// its stream. A context error (user stop) keeps the normal error
+			// path instead of publishing an answer nobody waits for.
+			answer := e.deep.TemplateDegrade()
+			answerID := generateEventID("answer")
+			_ = e.eventBus.Emit(ctx, event.Event{
+				ID:        answerID,
+				Type:      event.EventAgentFinalAnswer,
+				SessionID: sessionID,
+				Data:      event.AgentFinalAnswerData{Content: answer},
+			})
+			e.closeAnswerStream(ctx, sessionID, answerID, false)
+			state.FinalAnswer = answer
+			state.IsComplete = true
+			return nil
+		}
 		state.FinalAnswer = "Sorry, I was unable to generate a complete answer."
 		state.IsComplete = true
 		return fmt.Errorf("failed to synthesize final answer after max iterations: %w", err)

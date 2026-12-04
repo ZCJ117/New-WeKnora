@@ -1,8 +1,9 @@
 import type { CustomAgentConfig } from '../api/agent'
 import type { PromptTemplate, PromptTemplatesConfig } from '../api/system'
+import { isAgentModeConfig } from './agent-readiness'
 
 const systemTemplates = (config: CustomAgentConfig, templates: PromptTemplatesConfig) =>
-  config.agent_mode === 'smart-reasoning' ? templates.agent_system_prompt || [] : templates.system_prompt
+  isAgentModeConfig(config.agent_mode) ? templates.agent_system_prompt || [] : templates.system_prompt
 
 function matchingTemplate(body: string | undefined, id: string | undefined, list: PromptTemplate[]) {
   // Preserve the selected identity if multiple templates have identical bodies.

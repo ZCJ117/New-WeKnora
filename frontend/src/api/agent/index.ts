@@ -39,6 +39,7 @@ export interface CustomAgentConfig {
     max_retrieval_rounds?: number;
     max_retrieval_calls?: number;
     retrieval_timeout_sec?: number;
+    /** Minimum best-evidence score for the citation gate; the backend normalizes 0 to 0.3. */
     min_evidence_score?: number;
     stale_rounds?: number;
     max_gate_retries?: number;

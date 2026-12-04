@@ -1280,6 +1280,8 @@ func (e *AgentEngine) deepGate(draft string) (decision deepretrieval.GateDecisio
 		}
 	}()
 	var handles map[string]string
+	// The nil-map branch is defensive only: NewAgentEngine always allocates
+	// modelContext.
 	if e.modelContext != nil {
 		handles = e.modelContext.ResolveEvidenceHandles(draft)
 	}

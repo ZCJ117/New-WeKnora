@@ -157,7 +157,7 @@
             <div v-show="!isAgentRowHidden(agent)" class="agent-card" :class="{
               'is-builtin': agent.is_builtin,
               'agent-mode-normal': agent.config?.agent_mode === 'quick-answer',
-              'agent-mode-agent': agent.config?.agent_mode === 'smart-reasoning',
+              'agent-mode-agent': isAgentModeConfig(agent.config?.agent_mode),
               'shared-agent-card': !agent.isMine
             }" role="link" tabindex="0" @keydown.enter.self.prevent="handleCardClick(agent)" @keydown.space.self.prevent="handleCardClick(agent)" @click="handleCardClick(agent)">
               <!-- 行尾收藏操作，与更多菜单分开。 -->
@@ -230,11 +230,11 @@
                       class="disabled-badge">{{
                         $t('agent.disabled') }}</t-tag>
                     <t-tooltip
-                      :content="agent.config?.agent_mode === 'smart-reasoning' ? $t('agent.mode.agent') : $t('agent.mode.normal')"
+                      :content="isAgentModeConfig(agent.config?.agent_mode) ? $t('agent.mode.agent') : $t('agent.mode.normal')"
                       placement="top">
                       <div class="feature-badge"
-                        :class="{ 'mode-normal': agent.config?.agent_mode === 'quick-answer', 'mode-agent': agent.config?.agent_mode === 'smart-reasoning' }">
-                        <t-icon :name="agent.config?.agent_mode === 'smart-reasoning' ? 'control-platform' : 'chat'"
+                        :class="{ 'mode-normal': agent.config?.agent_mode === 'quick-answer', 'mode-agent': isAgentModeConfig(agent.config?.agent_mode) }">
+                        <t-icon :name="isAgentModeConfig(agent.config?.agent_mode) ? 'control-platform' : 'chat'"
                           size="14px" />
                       </div>
                     </t-tooltip>
@@ -333,7 +333,7 @@
             <div v-show="!isAgentRowHidden(agent)" class="agent-card" :class="{
               'is-builtin': agent.is_builtin,
               'agent-mode-normal': agent.config?.agent_mode === 'quick-answer',
-              'agent-mode-agent': agent.config?.agent_mode === 'smart-reasoning'
+              'agent-mode-agent': isAgentModeConfig(agent.config?.agent_mode)
             }" role="link" tabindex="0" @keydown.enter.self.prevent="handleCardClick(agent)" @keydown.space.self.prevent="handleCardClick(agent)" @click="handleCardClick(agent)">
 
               <button type="button" class="agent-favorite-star"
@@ -395,11 +395,11 @@
                     <t-tag v-if="agent.disabled_by_me" theme="default" size="small" class="disabled-badge">{{
                       $t('agent.disabled') }}</t-tag>
                     <t-tooltip
-                      :content="agent.config?.agent_mode === 'smart-reasoning' ? $t('agent.mode.agent') : $t('agent.mode.normal')"
+                      :content="isAgentModeConfig(agent.config?.agent_mode) ? $t('agent.mode.agent') : $t('agent.mode.normal')"
                       placement="top">
                       <div class="feature-badge"
-                        :class="{ 'mode-normal': agent.config?.agent_mode === 'quick-answer', 'mode-agent': agent.config?.agent_mode === 'smart-reasoning' }">
-                        <t-icon :name="agent.config?.agent_mode === 'smart-reasoning' ? 'control-platform' : 'chat'"
+                        :class="{ 'mode-normal': agent.config?.agent_mode === 'quick-answer', 'mode-agent': isAgentModeConfig(agent.config?.agent_mode) }">
+                        <t-icon :name="isAgentModeConfig(agent.config?.agent_mode) ? 'control-platform' : 'chat'"
                           size="14px" />
                       </div>
                     </t-tooltip>
@@ -495,7 +495,7 @@
             </div>
             <div v-show="!isSpaceAgentCollapsed(shared)" class="agent-card shared-agent-card" :class="{
               'agent-mode-normal': shared.agent?.config?.agent_mode === 'quick-answer',
-              'agent-mode-agent': shared.agent?.config?.agent_mode === 'smart-reasoning'
+              'agent-mode-agent': isAgentModeConfig(shared.agent?.config?.agent_mode)
             }" role="link" tabindex="0" @keydown.enter.self.prevent="handleSpaceAgentCardClick(shared)" @keydown.space.self.prevent="handleSpaceAgentCardClick(shared)" @click="handleSpaceAgentCardClick(shared)">
               <div class="card-header">
                 <div class="card-header-left">
@@ -530,12 +530,12 @@
                     <t-tag v-if="shared.disabled_by_me" theme="default" size="small" class="disabled-badge">{{
                       $t('agent.disabled') }}</t-tag>
                     <t-tooltip
-                      :content="shared.agent?.config?.agent_mode === 'smart-reasoning' ? $t('agent.mode.agent') : $t('agent.mode.normal')"
+                      :content="isAgentModeConfig(shared.agent?.config?.agent_mode) ? $t('agent.mode.agent') : $t('agent.mode.normal')"
                       placement="top">
                       <div class="feature-badge"
-                        :class="{ 'mode-normal': shared.agent?.config?.agent_mode === 'quick-answer', 'mode-agent': shared.agent?.config?.agent_mode === 'smart-reasoning' }">
+                        :class="{ 'mode-normal': shared.agent?.config?.agent_mode === 'quick-answer', 'mode-agent': isAgentModeConfig(shared.agent?.config?.agent_mode) }">
                         <t-icon
-                          :name="shared.agent?.config?.agent_mode === 'smart-reasoning' ? 'control-platform' : 'chat'"
+                          :name="isAgentModeConfig(shared.agent?.config?.agent_mode) ? 'control-platform' : 'chat'"
                           size="14px" />
                       </div>
                     </t-tooltip>
@@ -749,6 +749,7 @@ import { createSessions } from '@/api/chat/index'
 import { useOrganizationStore } from '@/stores/organization'
 import { setSharedAgentDisabledByMe, listOrganizationSharedAgents } from '@/api/organization'
 import { useSettingsStore } from '@/stores/settings'
+import { isAgentModeConfig } from '@/utils/agent-readiness'
 import { useMenuStore } from '@/stores/menu'
 import type { SharedAgentInfo, OrganizationSharedAgentItem } from '@/api/organization'
 import AgentEditorModal from './AgentEditorModal.vue'

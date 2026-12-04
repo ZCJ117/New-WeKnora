@@ -435,8 +435,11 @@ func (e *AgentEngine) Execute(
 ) (*types.AgentState, error) {
 	logger.Infof(ctx, "[Agent] Starting execution: session=%s, message=%s, query_len=%d, context_msgs=%d",
 		sessionID, messageID, len(query), len(llmContext))
-	// Ensure tools are cleaned up after execution
-	defer e.toolRegistry.Cleanup(ctx)
+	// Ensure tools are cleaned up after execution. A nil registry is possible
+	// for engines built without tools (tests, tool-less callers).
+	if e.toolRegistry != nil {
+		defer e.toolRegistry.Cleanup(ctx)
+	}
 
 	if e.deep != nil {
 		e.deep.Reset()
@@ -695,10 +698,11 @@ func (e *AgentEngine) closeAnswerStream(ctx context.Context, sessionID, answerID
 }
 
 // finishStalledTurn ends a turn that a guard stopped rather than the model.
-// Whatever text the last round produced stands as the answer; when the round
-// produced none, a fallback says why instead of completing with an empty
-// message. The answer stream is closed here because no natural-stop path will
-// reach it once the loop breaks.
+// Whatever text the last round produced stands as the answer, provided a held
+// Deep draft clears the citation gate; when the round produced none, or the
+// held draft does not clear the gate, a fallback says why instead of
+// completing with an empty or unsupported message. The answer stream is
+// closed here because no natural-stop path will reach it once the loop breaks.
 func (e *AgentEngine) finishStalledTurn(
 	ctx context.Context,
 	state *types.AgentState,
@@ -724,6 +728,28 @@ func (e *AgentEngine) finishStalledTurn(
 			answer = truncatedAnswerFallback
 		}
 		answerID = ""
+	}
+	// A held Deep draft was never streamed, so it has never passed the
+	// citation gate. A guard that ends the turn cannot leave the gate to a
+	// later round: the draft either clears it now or is replaced by the
+	// no-citation template. The turn is ending, so RequireMore cannot be
+	// honored with another round and is treated like Degrade.
+	if gated := e.deep != nil && e.deepHoldAnswer && !e.deepDegraded; gated {
+		// The gate is only meaningful on real text; an empty answer already
+		// took the fallback above.
+		allowed := strings.TrimSpace(response.Content) != "" &&
+			len(response.ToolCalls) == 0 &&
+			e.deepGate(answer) == deepretrieval.GateAllow
+		if allowed {
+			e.deepHoldAnswer = false
+		} else {
+			e.deepHoldAnswer = false
+			e.retrievalHalted = true
+			e.deepDegraded = true
+			e.deep.MarkDegraded()
+			answer = e.deep.TemplateDegrade()
+			answerID = ""
+		}
 	}
 	// No answer stream reached the client for this text: the round never
 	// streamed it, or it is the fallback just chosen. Emit it once so the turn

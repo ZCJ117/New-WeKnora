@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -97,4 +98,84 @@ func TestRestoreDeepRetrievalKeepsEvidenceCitable(t *testing.T) {
 	handle := engine.modelContext.ChunkHandle("chunk-a")
 	require.NotEmpty(t, handle)
 	require.Equal(t, map[string]string{handle: "chunk-a"}, engine.modelContext.ResolveEvidenceHandles(handle))
+}
+
+// A held Deep draft was never streamed, so a guard that ends the turn must
+// not publish it. The stalled-turn path gates it; a weak draft is replaced by
+// the no-citation template exactly once, and the run is marked degraded.
+func TestFinishStalledTurn_GatesHeldDraftBeforePublishing(t *testing.T) {
+	engine := newDeepTestEngine(t)
+	engine.deepHoldAnswer = true
+	recorder := &truncationRecorder{}
+	recorder.attach(engine.eventBus)
+	state := &types.AgentState{}
+
+	engine.finishStalledTurn(context.Background(), state, "sess-1", &types.ChatResponse{
+		Content:      "unsupported draft with no citation",
+		FinishReason: "stop",
+	}, false)
+
+	want := engine.deep.TemplateDegrade()
+	require.Equal(t, want, state.FinalAnswer)
+	require.NotContains(t, state.FinalAnswer, "unsupported draft")
+	require.True(t, engine.retrievalHalted)
+	require.True(t, engine.deepDegraded)
+	require.False(t, engine.deepHoldAnswer)
+
+	emitted := recorder.snapshot()
+	require.Len(t, emitted, 2, "the template, then the Done marker")
+	require.Equal(t, want, emitted[0].Content)
+	require.False(t, emitted[0].Done)
+	require.True(t, emitted[1].Done)
+}
+
+// A weak draft that was already streamed live is still replaced: the live
+// answer event id is cleared so the template is the only visible answer.
+func TestFinishStalledTurn_ReplacesStreamedWeakDraft(t *testing.T) {
+	engine := newDeepTestEngine(t)
+	engine.deepHoldAnswer = true
+	recorder := &truncationRecorder{}
+	recorder.attach(engine.eventBus)
+	state := &types.AgentState{}
+
+	engine.finishStalledTurn(context.Background(), state, "sess-1", &types.ChatResponse{
+		Content:        "unsupported draft with no citation",
+		AnswerStreamed: true,
+		AnswerEventID:  "answer-live",
+	}, true)
+
+	require.Equal(t, engine.deep.TemplateDegrade(), state.FinalAnswer)
+	emitted := recorder.snapshot()
+	require.NotEmpty(t, emitted)
+	last := emitted[len(emitted)-1]
+	require.True(t, last.Done)
+	for _, evt := range emitted {
+		require.NotContains(t, evt.Content, "unsupported draft")
+	}
+}
+
+// When max iterations end a Deep run without sufficient evidence, the
+// synthesis is told to degrade; if it comes back empty the no-citation
+// template is published instead of the generic apology.
+func TestHandleMaxIterations_DeepDegradesToTemplateOnEmptySynthesis(t *testing.T) {
+	model := &oversizedSynthesisChat{err: errors.New("synthetic final-synthesis failure")}
+	engine := newTestEngine(t, model, withCitationsEnabled(true), withMaxIterations(1))
+	engine.SetDeepRetrieval(deepretrieval.NewController(types.DefaultDeepRetrievalConfig(), true))
+	recorder := &truncationRecorder{}
+	recorder.attach(engine.eventBus)
+	state := &types.AgentState{CurrentRound: 1}
+
+	require.NoError(t, engine.handleMaxIterations(
+		context.Background(), "q", state, "sess-1", emptyMessages()))
+
+	want := engine.deep.TemplateDegrade()
+	require.True(t, state.IsComplete)
+	require.Equal(t, want, state.FinalAnswer)
+	require.True(t, engine.deepDegraded)
+	require.True(t, engine.retrievalHalted)
+
+	emitted := recorder.snapshot()
+	require.Len(t, emitted, 2)
+	require.Equal(t, want, emitted[0].Content)
+	require.True(t, emitted[1].Done)
 }
