@@ -394,3 +394,21 @@ type KnowledgeRepository interface {
 	// finished parsing (completed or finalizing), without content columns.
 	ListKnowledgeProfileRows(ctx context.Context, tenantID uint64, kbID string) ([]*types.KnowledgeProfileRow, error)
 }
+
+// KnowledgeQualityRepository persists document-quality snapshots and reports.
+type KnowledgeQualityRepository interface {
+	// UpsertSnapshot stores the structural snapshot and resets the row to
+	// "unknown" (the next evaluation will overwrite it).
+	UpsertSnapshot(ctx context.Context, tenantID uint64, knowledgeID, kbID string, outline *types.Outline, version int) error
+	// UpsertReport writes the evaluated report and, in the same transaction,
+	// mirrors quality_status/quality_checked_at onto the knowledge row.
+	UpsertReport(ctx context.Context, report *types.KnowledgeQualityReport) error
+	// GetByKnowledgeID returns the current report, or nil when none exists.
+	GetByKnowledgeID(ctx context.Context, knowledgeID string) (*types.KnowledgeQualityReport, error)
+	// ListByKB returns reports for a KB filtered by status.
+	ListByKB(ctx context.Context, kbID string, filter types.QualityReportFilter) ([]*types.KnowledgeQualityReport, error)
+	// CountByStatus returns the number of reports per status for a KB.
+	CountByStatus(ctx context.Context, kbID string) (map[string]int, error)
+	// DeleteByKnowledgeID soft-deletes the report for a knowledge.
+	DeleteByKnowledgeID(ctx context.Context, knowledgeID string) error
+}
