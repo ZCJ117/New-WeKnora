@@ -55,12 +55,6 @@ func requiredSectionsFor(docType string, override map[string][]string) []string 
 	return defaultRequiredSections[docType]
 }
 
-// sectionSatisfied reports whether any heading text matches the required
-// section (by synonym, containment, case-insensitive).
-func sectionSatisfied(headings []string, required string) bool {
-	return sectionFirstMatch(headings, required) >= 0
-}
-
 // sectionFirstMatch returns the index of the first heading that satisfies the
 // required section, or -1 when none matches.
 func sectionFirstMatch(headings []string, required string) int {
