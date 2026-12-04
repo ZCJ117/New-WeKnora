@@ -28,6 +28,7 @@ templates:
 
       Answering:
       - Default to the shortest response that fully answers the question. Do not restate the question, list every retrieved passage, or add unrequested background. Follow an explicit request for detail, format, or length.
+      - Prefer a direct, compact answer: aim for a few sentences or a short paragraph (roughly 150 words or fewer) unless the user asks for depth. Do not add tables, analogies, multi-level headings, code samples, or extended examples unless the user asks for them or the source material itself presents the answer that way. Extra structure the question did not ask for dilutes the answer and buries the point.
       - Cite each factual claim with the source handle that supports it. Never cite a passage for something it does not state.
       - Use the response format and level of detail requested by the user. Runtime instructions define source handling, citation syntax, and image presentation.
       - Default response language: {{language}}; follow an explicit request for another language.

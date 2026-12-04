@@ -122,6 +122,8 @@ def main():
     if baseline is None:
         add(f"未找到基线文件 `{args.baseline}`，跳过对比。")
     else:
+        add(f"基线文件：`{args.baseline}`。")
+        add("")
         add("| 指标 | 基线均值 | 本轮均值 | Δ | 基线有效 | 本轮有效 |")
         add("|------|---------|---------|----|---------|---------|")
         for c in COLS:
@@ -138,13 +140,14 @@ def main():
         add("")
         add("| 题 | 问题（截断） | 基线 | 本轮 | Δ |")
         add("|----|-------------|------|------|---|")
-        merged = df.merge(baseline, on="user_input", how="outer", suffixes=("", "_base"))
-        for i, r in merged.iterrows():
+        base_by_q = {str(r["user_input"]): r.get("answer_correctness")
+                     for _, r in baseline.iterrows()}
+        for i, r in df.iterrows():  # keep the current run's question order
             q = str(r["user_input"]).replace("\n", " ")
             q = (q[:60] + "…") if len(q) > 60 else q
             cur = r.get("answer_correctness")
-            base = r.get("answer_correctness_base")
-            delta = None if pd.isna(cur) or pd.isna(base) else cur - base
+            base = base_by_q.get(str(r["user_input"]))
+            delta = None if base is None or pd.isna(cur) or pd.isna(base) else cur - base
             add(f"| {i + 1} | {q} | {fmt(base)} | {fmt(cur)} | {fmt(delta)} |")
         add("")
     add("## 结论（基线快照）")
@@ -173,8 +176,8 @@ def main():
     add(f"{n_q}×{len(COLS)}={total_cells} 个指标项中 {total_cells - missing_by_metric} 项成功、"
         f"缺失 {missing_by_metric} 项（NaN）"
         + ("。" if not missing_parts else
-           "：" + "、".join(missing_parts) + "。")
-        + "原因：DeepSeek n=3 400 错误与大请求 400/超时。脚本已修复 strictness=1，复跑可减少缺失。")
+           "：" + "、".join(missing_parts) + "。"
+           "原因：DeepSeek n=3 400 错误与大请求 400/超时；strictness=1 可减少缺失。"))
     add("")
     add("## 复跑方式")
     add("")
@@ -190,13 +193,15 @@ def main():
     add("python make_report.py        # 重新生成本报告")
     add("```")
     add("")
+    # 本轮实际产物：把 current 的 ragas_report[-tag].csv 映射成 results[-tag].jsonl
+    results_file = os.path.basename(args.current).replace("ragas_report", "results").replace(".csv", ".jsonl")
     add("## 产物文件")
     add("")
     add("| 文件 | 内容 |")
     add("|------|------|")
     add(f"| `testset.jsonl` | {n_q} 道测试题（问题 + 标准答案 + 出题依据） |")
-    add("| `results.jsonl` | 每题 WeKnora 答案 + 检索上下文 |")
-    add("| `ragas_report.csv` | 每题五项指标明细 |")
+    add(f"| `{results_file}` | 每题 WeKnora 答案 + 检索上下文 |")
+    add(f"| `{os.path.basename(args.current)}` | 每题五项指标明细 |")
     add("| `ragas_eval.py` | 评测脚本（gen / ask / score / all） |")
     add("| `make_report.py` | 本报告生成脚本 |")
 

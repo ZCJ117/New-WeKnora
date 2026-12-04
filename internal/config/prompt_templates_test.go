@@ -25,6 +25,9 @@ func TestDefaultKBPromptEnforcesGroundingAndConcision(t *testing.T) {
 		"shortest response that fully answers the question",
 		"When sources disagree, prefer the source that updates, corrects, or replaces",
 		"Cite each factual claim",
+		// Concision guard: long, table-heavy answers dilute factual precision.
+		"Do not add tables, analogies, multi-level headings, code samples",
+		"roughly 150 words or fewer",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("default_kb missing %q", want)
