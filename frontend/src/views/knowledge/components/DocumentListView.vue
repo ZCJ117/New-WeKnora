@@ -356,7 +356,13 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
                 :theme="qualityColor((item.quality_status || '') as QualityStatus)"
                 size="small"
                 variant="light"
+                class="quality-badge-clickable"
+                role="button"
+                tabindex="0"
                 style="margin-left: 8px; flex-shrink: 0;"
+                @click.stop="handleAction('quality', item)"
+                @keydown.enter.stop.prevent="handleAction('quality', item)"
+                @keydown.space.stop.prevent="handleAction('quality', item)"
               >
                 {{ t(`knowledgeBase.quality.status.${qualityI18nKey((item.quality_status || '') as QualityStatus)}`) }}
               </t-tag>
@@ -972,5 +978,14 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
 }
 @media (prefers-reduced-motion: reduce) {
   .doc-list-view, .icon-spin { animation: none; }
+}
+
+.quality-badge-clickable {
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--td-brand-color);
+    outline-offset: 2px;
+  }
 }
 </style>
