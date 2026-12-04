@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/compaction"
+	"github.com/Tencent/WeKnora/internal/agent/deepretrieval"
 	agenttoken "github.com/Tencent/WeKnora/internal/agent/token"
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/common"
@@ -347,6 +348,12 @@ type responseVerdict struct {
 	// before the loop-end steer drain: a pending inject continues the turn,
 	// and a premature Done tells the client the session is idle.
 	answerID string
+	// Deep Retrieval verdicts. deepRetry means the buffered draft was rejected
+	// and the loop should continue; deepDegrade means tools are off and the
+	// model must synthesize gaps.
+	deepRetry   bool
+	deepNudge   string
+	deepDegrade bool
 }
 
 // isNaturalStopFinishReason reports whether a provider finish reason means the
@@ -448,11 +455,48 @@ func (e *AgentEngine) analyzeResponse(
 		// retry is still running (#2906). When retries are exhausted the
 		// caller emits the fallback as the sole terminal answer.
 		if response.Content == "" {
+			if e.deepDegraded && e.deep != nil {
+				answer := e.deep.TemplateDegrade()
+				answerID := generateEventID("answer")
+				_ = e.eventBus.Emit(ctx, event.Event{
+					ID: answerID, Type: event.EventAgentFinalAnswer, SessionID: sessionID,
+					Data: event.AgentFinalAnswerData{Content: answer, Done: false},
+				})
+				// The caller closes the stream with Done:true, matching the
+				// normal non-streamed emission path.
+				return responseVerdict{
+					isDone: true, finalAnswer: answer, step: step, answerID: answerID,
+				}
+			}
 			return responseVerdict{
 				isDone:       true,
 				finalAnswer:  "",
 				emptyContent: true,
 				step:         step,
+			}
+		}
+
+		if e.deepHoldAnswer && e.deep != nil {
+			switch decision := e.deepGate(response.Content); decision {
+			case deepretrieval.GateAllow:
+				e.deepHoldAnswer = false
+			case deepretrieval.GateRequireMore:
+				return responseVerdict{
+					isDone:    false,
+					deepRetry: true,
+					deepNudge: e.deep.GateNudge(),
+					step:      step,
+				}
+			case deepretrieval.GateDegrade:
+				e.deepHoldAnswer = false
+				e.retrievalHalted = true
+				e.deepDegraded = true
+				e.deep.MarkDegraded()
+				return responseVerdict{
+					isDone:      false,
+					deepDegrade: true,
+					step:        step,
+				}
 			}
 		}
 
@@ -1224,4 +1268,20 @@ func (e *AgentEngine) buildMessagesWithLLMContext(
 	messages = append(messages, userMsg)
 
 	return messages
+}
+
+// deepGate resolves current-turn handles and runs the gate. A controller panic
+// must never block a final answer, so it fails open and logs.
+func (e *AgentEngine) deepGate(draft string) (decision deepretrieval.GateDecision) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logger.Errorf(context.Background(), "[DeepRetrieval] gate panic: %v", recovered)
+			decision = deepretrieval.GateAllow
+		}
+	}()
+	var handles map[string]string
+	if e.modelContext != nil {
+		handles = e.modelContext.ResolveEvidenceHandles(draft)
+	}
+	return e.deep.Gate(draft, handles)
 }

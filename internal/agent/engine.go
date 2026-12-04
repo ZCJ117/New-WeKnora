@@ -12,6 +12,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/collaboration"
 	"github.com/Tencent/WeKnora/internal/agent/compaction"
+	"github.com/Tencent/WeKnora/internal/agent/deepretrieval"
 	"github.com/Tencent/WeKnora/internal/agent/skills"
 	agenttoken "github.com/Tencent/WeKnora/internal/agent/token"
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
@@ -104,6 +105,11 @@ type AgentEngine struct {
 	progress turnProgress
 	// Hold speculative parent prose until delegated work has been reviewed.
 	holdCollaborationAnswer bool
+	// Deep Retrieval state. Nil deep keeps smart-reasoning behavior.
+	deep            *deepretrieval.Controller
+	deepHoldAnswer  bool
+	retrievalHalted bool
+	deepDegraded    bool
 }
 
 // maxSteerOverruns caps loop-end injects past MaxIterations. One extra round
@@ -215,6 +221,7 @@ func (e *AgentEngine) systemPromptOptions(ctx context.Context) *BuildSystemPromp
 		ProtocolPrompt:   e.modelContext.ProtocolPrompt(),
 		WorkspaceLayout:  e.workspaceLayout,
 		DesktopEnabled:   e.desktopEnabled,
+		DeepRetrieval:    e.deep != nil,
 	}
 	if e.skillsManager != nil && e.skillsManager.IsEnabled() {
 		opts.SkillsMetadata = e.skillsManager.GetAllMetadata()
@@ -251,6 +258,49 @@ func (e *AgentEngine) buildSystemPrompt(ctx context.Context) string {
 		prompt += "\n\n" + e.runNote
 	}
 	return prompt
+}
+
+// restoreDeepRetrieval rebuilds the Deep ledger for a resumed run. Snapshot
+// tool results round-trip through JSON, so metadata arrives as maps; the
+// ledger's parser accepts both shapes. The wall clock restarts because the
+// snapshot stores no absolute timestamps. It returns an instruction to append
+// when the resumed run must stop retrieving.
+func (e *AgentEngine) restoreDeepRetrieval(snap *RunSnapshot) string {
+	if e.deep == nil || snap == nil {
+		return ""
+	}
+	e.deep.Reset()
+	e.deepHoldAnswer = false
+	e.retrievalHalted = false
+	e.deepDegraded = false
+	steps := append(append([]types.AgentStep(nil), snap.CompletedSteps...), snap.PendingRound.Step)
+	for _, step := range steps {
+		if e.deep.AfterRound(step).Kind == deepretrieval.ActionStopRetrieval {
+			e.retrievalHalted = true
+		}
+	}
+	if e.retrievalHalted && !e.deep.EvidenceSufficient() {
+		e.deepDegraded = true
+		e.deep.MarkDegraded()
+	}
+	// Re-register restored evidence as current-turn evidence. Historical replay
+	// registers the same durable IDs without the citable flag, so a resumed
+	// draft citing them would otherwise fail the gate.
+	if e.modelContext != nil {
+		for _, id := range e.deep.EvidenceChunkIDs() {
+			e.modelContext.RegisterChunk(modelcontext.ChunkReference{ChunkID: id})
+		}
+		for _, id := range e.deep.DirectReadDocIDs() {
+			e.modelContext.RegisterDocument(id)
+		}
+	}
+	if e.retrievalHalted {
+		if e.deepDegraded {
+			return e.deep.DegradeInstruction()
+		}
+		return e.deep.StopInstruction()
+	}
+	return ""
 }
 
 // SetRunNote adds note to the end of this run's system prompt.
@@ -387,6 +437,13 @@ func (e *AgentEngine) Execute(
 		sessionID, messageID, len(query), len(llmContext))
 	// Ensure tools are cleaned up after execution
 	defer e.toolRegistry.Cleanup(ctx)
+
+	if e.deep != nil {
+		e.deep.Reset()
+		e.deepHoldAnswer = false
+		e.retrievalHalted = false
+		e.deepDegraded = false
+	}
 
 	common.PipelineInfo(ctx, "Agent", "execute_start", map[string]interface{}{
 		"session_id":   sessionID,
@@ -795,6 +852,9 @@ loop:
 			e.toolRegistry.RefreshMCPTools(ctx)
 			tools = e.buildToolsForLLM()
 		}
+		if e.deep != nil && e.retrievalHalted {
+			tools = nil
+		}
 
 		// Each iteration runs inside an "agent.round.<N>" Langfuse span.
 		// We execute the body in a closure so `defer span.Finish()` fires at
@@ -916,6 +976,12 @@ func (e *AgentEngine) runReActIteration(
 			"duration_ms": time.Since(roundStart).Milliseconds(),
 		}, retErr)
 	}()
+
+	if e.deep != nil {
+		e.deepHoldAnswer = !e.retrievalHalted && !e.deepDegraded && e.deep.ShouldHoldAnswer()
+	} else {
+		e.deepHoldAnswer = false
+	}
 
 	// Compact older history before the next assistant response when the
 	// estimate is over the threshold. The trigger is estimateCurrentTokens —
@@ -1188,6 +1254,17 @@ func (e *AgentEngine) runReActIteration(
 		}
 	}
 	verdict := e.analyzeResponse(ctx, analyzed, step, state.CurrentRound, sessionID, roundStart)
+	if verdict.deepRetry {
+		*messagesPtr = append(*messagesPtr, chat.Message{Role: "user", Content: verdict.deepNudge})
+		return iterOutcomeNext, nil
+	}
+	if verdict.deepDegrade {
+		*messagesPtr = append(*messagesPtr, chat.Message{
+			Role:    "user",
+			Content: e.deep.DegradeInstruction(),
+		})
+		return iterOutcomeNext, nil
+	}
 	if verdict.isDone {
 		// Guard against empty content: when the LLM stops naturally with no
 		// content and no tool calls (e.g., thinking-only loop without KB),
@@ -1407,6 +1484,49 @@ func (e *AgentEngine) runReActIteration(
 			failedToolName, failedToolAttempts,
 		)
 		*messagesPtr = append(*messagesPtr, chat.Message{Role: "user", Content: guidance})
+	}
+	if e.deep != nil && !e.retrievalHalted && !e.deepDegraded {
+		action := e.deep.AfterRound(step)
+		switch action.Kind {
+		case deepretrieval.ActionNudge:
+			// A failed-tool nudge already told the model to change strategy;
+			// do not stack a second instruction in the same round.
+			if failedToolName == "" && action.Nudge != "" {
+				*messagesPtr = append(*messagesPtr, chat.Message{Role: "user", Content: action.Nudge})
+			}
+		case deepretrieval.ActionStopRetrieval:
+			e.retrievalHalted = true
+			instruction := e.deep.StopInstruction()
+			if !e.deep.EvidenceSufficient() {
+				e.deepDegraded = true
+				e.deep.MarkDegraded()
+				instruction = e.deep.DegradeInstruction()
+			}
+			*messagesPtr = append(*messagesPtr, chat.Message{Role: "user", Content: instruction})
+		}
+		snapshot := e.deep.Snapshot()
+		common.PipelineInfo(ctx, "DeepRetrieval", "round", map[string]interface{}{
+			"round":           snapshot.Round,
+			"action":          action.Kind,
+			"reason":          action.Reason,
+			"retrieval_calls": snapshot.RetrievalCalls,
+			"unique_evidence": snapshot.UniqueEvidence,
+			"best_score":      snapshot.BestScore,
+			"zero_streak":     snapshot.ZeroStreak,
+			"failed_streak":   snapshot.FailedStreak,
+			"wall_ms":         snapshot.WallMillis,
+			"hold_answer":     snapshot.HoldAnswer,
+			"gate_retries":    snapshot.GateRetries,
+		})
+		_ = e.eventBus.Emit(ctx, event.Event{
+			ID:        generateEventID("deep-progress"),
+			Type:      event.EventAgentProgress,
+			SessionID: sessionID,
+			Data: event.AgentProgressData{
+				Content:   e.deep.ProgressSummary(),
+				Iteration: state.CurrentRound,
+			},
+		})
 	}
 	common.PipelineInfo(ctx, "Agent", "round_end", map[string]interface{}{
 		"iteration":   state.CurrentRound,

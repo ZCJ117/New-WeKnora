@@ -366,7 +366,7 @@ func (e *AgentEngine) streamThinkingToEventBus(
 		}
 	}
 	emitAnswer := func(content string) {
-		if e.holdCollaborationAnswer {
+		if e.holdCollaborationAnswer || e.deepHoldAnswer {
 			return
 		}
 		if content == "" {

@@ -73,6 +73,15 @@ func (r *Registry) ProtocolPrompt() string {
 		"Copy them exactly from the directory or describe result; never invent them.\n"
 }
 
+// ResolveEvidenceHandles returns the current-turn evidence mapping for every
+// chunk/doc handle mentioned in text. Nil means the registry cannot map.
+func (r *Registry) ResolveEvidenceHandles(text string) map[string]string {
+	if r == nil || r.sources == nil {
+		return nil
+	}
+	return r.sources.ResolveEvidenceHandles(text)
+}
+
 // EncodeMessages returns a model-facing copy with every temporary handle
 // encoded in the only safe order.
 func (r *Registry) EncodeMessages(messages []chat.Message) []chat.Message {

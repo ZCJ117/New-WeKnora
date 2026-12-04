@@ -7,12 +7,18 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/agent/collaboration"
+	"github.com/Tencent/WeKnora/internal/agent/deepretrieval"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
 // SetCollaboration attaches runtime-owned collaboration state to the engine.
 func (e *AgentEngine) SetCollaboration(b *collaboration.Binding) { e.collaboration = b }
+
+// SetDeepRetrieval injects the Deep Retrieval controller. Nil disables Deep.
+func (e *AgentEngine) SetDeepRetrieval(controller *deepretrieval.Controller) {
+	e.deep = controller
+}
 
 // HasCollaboration reports whether this execution belongs to a collaboration.
 func (e *AgentEngine) HasCollaboration() bool { return e.collaboration != nil }

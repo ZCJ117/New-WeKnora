@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/approval"
+	"github.com/Tencent/WeKnora/internal/agent/deepretrieval"
 	"github.com/Tencent/WeKnora/internal/agent/hostreview"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/skills"
@@ -301,6 +302,17 @@ func (s *agentService) CreateAgentEngine(
 		systemPromptTemplate,
 	)
 	engine.SetAppConfig(s.cfg)
+	if config.DeepRetrieval != nil {
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					logger.Warnf(ctx, "[DeepRetrieval] controller construction failed, falling back to smart-reasoning: %v", recovered)
+					engine.SetDeepRetrieval(nil)
+				}
+			}()
+			engine.SetDeepRetrieval(deepretrieval.NewController(*config.DeepRetrieval, config.CitationsEnabled()))
+		}()
+	}
 	pinnedMCP := s.resolvePinnedMCPServiceInfos(ctx, config)
 	s.attachPinnedMCPToolNames(toolRegistry, pinnedMCP)
 	engine.SetPinnedMentions(

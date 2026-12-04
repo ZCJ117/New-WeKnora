@@ -216,9 +216,26 @@ func (c *Controller) stale() bool {
 }
 
 func (c *Controller) EvidenceSufficient() bool { return c.ledger.SufficientFor(c.cfg) }
-func (c *Controller) GateNudge() string        { return c.lastGateNudge }
-func (c *Controller) Halted() bool             { return c.halted }
-func (c *Controller) Degraded() bool           { return c.degraded }
+
+// EvidenceChunkIDs exposes the ledger's evidence set for resume.
+func (c *Controller) EvidenceChunkIDs() []string {
+	if c == nil {
+		return nil
+	}
+	return c.ledger.EvidenceChunkIDs()
+}
+
+// DirectReadDocIDs exposes the ledger's direct-read documents for resume.
+func (c *Controller) DirectReadDocIDs() []string {
+	if c == nil {
+		return nil
+	}
+	return c.ledger.DirectReadDocIDs()
+}
+
+func (c *Controller) GateNudge() string { return c.lastGateNudge }
+func (c *Controller) Halted() bool      { return c.halted }
+func (c *Controller) Degraded() bool    { return c.degraded }
 
 func (c *Controller) MarkDegraded() {
 	c.degraded = true

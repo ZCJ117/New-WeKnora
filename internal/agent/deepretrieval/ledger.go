@@ -207,6 +207,26 @@ func (l *Ledger) HasEvidence(key string) bool {
 	return l.directReads[key]
 }
 
+// EvidenceChunkIDs lists the durable chunk IDs currently in the ledger.
+func (l *Ledger) EvidenceChunkIDs() []string {
+	ids := make([]string, 0, len(l.evidence))
+	for id := range l.evidence {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// DirectReadDocIDs lists documents read directly in this turn.
+func (l *Ledger) DirectReadDocIDs() []string {
+	ids := make([]string, 0, len(l.directReads))
+	for id := range l.directReads {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (l *Ledger) Evidence(chunkID string) Evidence {
 	return l.evidence[chunkID]
 }

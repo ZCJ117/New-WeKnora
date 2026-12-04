@@ -142,6 +142,13 @@ func (e *AgentEngine) Resume(
 		state.CurrentRound++
 	}
 
+	if instruction := e.restoreDeepRetrieval(snap); instruction != "" {
+		messages = append(messages, chat.Message{Role: "user", Content: instruction})
+	}
+	if e.deep != nil && e.retrievalHalted {
+		tools = nil
+	}
+
 	if _, err := e.executeLoop(ctx, state, snap.Query, messages, tools, sessionID, messageID); err != nil {
 		logger.Errorf(ctx, "[Agent] Resumed execution failed: %v", err)
 		if emitErr := e.eventBus.Emit(ctx, event.Event{

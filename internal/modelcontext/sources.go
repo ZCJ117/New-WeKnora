@@ -101,6 +101,33 @@ func (r *sourceRegistry) registerChunk(ref ChunkReference, evidence bool) string
 	return handle
 }
 
+// sourceHandlePattern matches the source-handle schemes this registry hands
+// out. Handles are request-local, so a bare number resolves only while the
+// handle table still knows it.
+var sourceHandlePattern = regexp.MustCompile(`(?:chunk|doc|kb|url)://[0-9]+`)
+
+// ResolveEvidenceHandles maps model-facing chunk/doc handles in text to the
+// durable IDs registered as evidence in this request. Only current-turn
+// evidence is returned; historical replayed citations are ignored.
+func (r *sourceRegistry) ResolveEvidenceHandles(text string) map[string]string {
+	if r == nil || text == "" {
+		return nil
+	}
+	out := map[string]string{}
+	for _, handle := range sourceHandlePattern.FindAllString(text, -1) {
+		if _, ok := r.citable.Load(handle); ok {
+			if chunkID, _, ok := r.chunks.resolve(handle); ok {
+				out[handle] = chunkID
+				continue
+			}
+		}
+		if id, _, ok := r.docs.resolve(handle); ok {
+			out[handle] = id
+		}
+	}
+	return out
+}
+
 func mergeChunkReference(dst *ChunkReference, src ChunkReference) {
 	if dst.KnowledgeID == "" {
 		dst.KnowledgeID = src.KnowledgeID

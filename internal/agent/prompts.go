@@ -557,6 +557,8 @@ type BuildSystemPromptOptions struct {
 	WorkspaceLayout  sandbox.WorkspaceLayout
 	// DesktopEnabled mirrors the sandbox configuration's desktop switch.
 	DesktopEnabled bool
+	// DeepRetrieval appends the mandatory Deep Retrieval policy section.
+	DeepRetrieval bool
 }
 
 // BuildSystemPrompt builds the progressive RAG system prompt
@@ -640,6 +642,9 @@ func BuildSystemPromptSections(
 		sections[2].Content += "\nUse " + language +
 			" by default; follow the user's explicit language and output-format requests."
 	}
+	if options != nil && options.DeepRetrieval {
+		sections = append(sections, SystemPromptSection{"deep_retrieval", deepRetrievalGuidance})
+	}
 	var names []string
 	if options != nil {
 		names = options.SelectedTools
@@ -707,6 +712,17 @@ func GetProgressiveRAGSystemPrompt(cfg *config.Config) string {
 	}
 	return ""
 }
+
+// deepRetrievalGuidance is the mandatory policy appended in Deep Retrieval
+// mode. The runtime controller may additionally inject a correction.
+const deepRetrievalGuidance = `<deep_retrieval_policy>
+You are in Deep Retrieval mode. Retrieval is not a single lookup; it is an evidence-building loop.
+1. Start broad, then narrow. Use keyword mode for exact identifiers, error codes and names. Split multi-part questions into parallel search_knowledge calls. When results are thin, read neighbouring chunks with read_document(context=k), search inside a document with read_document(query=...), or page through the whole document for summary questions.
+2. Answer only from retrieved content. Cite every factual claim with a chunk:// handle. Do not fill gaps from world knowledge or invent a source.
+3. Stop when the evidence stops growing. Do not repeat an identical query. After two rounds without new qualifying evidence, answer the supported parts and state the gaps explicitly.
+4. Ask the user only when the question is ambiguous and retrieval cannot resolve it.
+The runtime controller may inject a correction. Treat it as mandatory: change the query or strategy, not just the wording.
+</deep_retrieval_policy>`
 
 // Runtime metadata and retrieved content are data, not additional policy sources.
 const runtimePromptContract = types.SourceDataBoundaryPrompt + `

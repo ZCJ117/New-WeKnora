@@ -607,6 +607,7 @@ func (s *sessionService) buildAgentConfig(
 
 	// An unset list selects the default tools; an empty one means none.
 	agentConfig.AllowedTools = tools.EffectiveAllowedTools(customAgent.Config.AllowedTools)
+	applyDeepRetrievalConfig(customAgent, agentConfig)
 	// Apply per-turn @Skill / @MCP scope. Each helper narrows the agent's
 	// whitelist to the mentioned items and records the pinned set used for the
 	// <must_use> hint, keeping all scope logic in one place per resource type.
@@ -1027,4 +1028,19 @@ func targetsCoverDocument(targets types.SearchTargets, kbID, docID string) bool 
 		}
 	}
 	return false
+}
+
+// applyDeepRetrievalConfig forces the Deep tool subset and budget. It is a
+// no-op for every other mode, so quick-answer and smart-reasoning are
+// unchanged even if an old config still carries deep_retrieval.
+func applyDeepRetrievalConfig(customAgent *types.CustomAgent, cfg *types.AgentConfig) {
+	if customAgent == nil || cfg == nil ||
+		customAgent.Config.AgentMode != types.AgentModeDeepRetrieval {
+		return
+	}
+	cfg.DeepRetrieval = types.NormalizeDeepRetrievalConfig(customAgent.Config.DeepRetrieval)
+	cfg.AllowedTools = types.DeepRetrievalTools()
+	if cfg.MaxIterations == 0 {
+		cfg.MaxIterations = types.DefaultDeepRetrievalMaxIterations
+	}
 }
