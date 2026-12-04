@@ -36,10 +36,12 @@ func (s *rerankOnlyModelService) GetRerankModel(context.Context, string) (rerank
 func rerankChatManage(threshold float64) *types.ChatManage {
 	return &types.ChatManage{
 		PipelineRequest: types.PipelineRequest{
+			EnableRerank:          true,
 			RerankModelID:         "rr-1",
 			RerankTopK:            5,
 			RerankThreshold:       threshold,
 			RerankFallbackKeepTop: types.ChatRerankFallbackKeepTop,
+			RerankLLMFallback:     false,
 		},
 		PipelineState: types.PipelineState{
 			RewriteQuery: "q",
@@ -113,9 +115,10 @@ func TestPluginRerankWithoutFallbackKeepTopDropsWeakCandidates(t *testing.T) {
 	}
 }
 
-func TestPluginRerankWithoutModelReportsNoModel(t *testing.T) {
+func TestPluginRerankWithoutModelUsesScoreFallback(t *testing.T) {
 	cm := rerankChatManage(0.3)
 	cm.RerankModelID = ""
+
 	nextCalled := false
 	err := (&PluginRerank{}).OnEvent(context.Background(), types.CHUNK_RERANK, cm, func() *PluginError {
 		nextCalled = true
@@ -124,7 +127,32 @@ func TestPluginRerankWithoutModelReportsNoModel(t *testing.T) {
 	if err != nil || !nextCalled {
 		t.Fatalf("err=%v next=%v", err, nextCalled)
 	}
-	if cm.RerankDiagnostics == nil || cm.RerankDiagnostics.Outcome != types.RerankOutcomeNoModel {
+	if cm.RerankDiagnostics == nil ||
+		cm.RerankDiagnostics.Outcome != types.RerankOutcomeScoreFallback ||
+		cm.RerankDiagnostics.SelectionMode != "score_fallback" {
+		t.Fatalf("diagnostics = %+v", cm.RerankDiagnostics)
+	}
+	if len(cm.RerankResult) != 2 {
+		t.Fatalf("score fallback kept %d results, want 2", len(cm.RerankResult))
+	}
+}
+
+func TestPluginRerankDisabledKeepsResults(t *testing.T) {
+	cm := rerankChatManage(0.3)
+	cm.EnableRerank = false
+	nextCalled := false
+	err := (&PluginRerank{}).OnEvent(context.Background(), types.CHUNK_RERANK, cm, func() *PluginError {
+		nextCalled = true
+		return nil
+	})
+	if err != nil || !nextCalled {
+		t.Fatalf("err=%v next=%v", err, nextCalled)
+	}
+	if len(cm.RerankResult) != 0 || len(cm.SearchResult) != 2 {
+		t.Fatalf("disabled rerank changed results: %+v", cm.RerankResult)
+	}
+	if cm.RerankDiagnostics.Outcome != types.RerankOutcomeDisabled ||
+		cm.RerankDiagnostics.SelectionMode != "disabled" {
 		t.Fatalf("diagnostics = %+v", cm.RerankDiagnostics)
 	}
 }
@@ -234,8 +262,11 @@ func TestPluginRerankDegradesWhenModelUnavailable(t *testing.T) {
 	if err != nil || !nextCalled {
 		t.Fatalf("err=%v nextCalled=%v", err, nextCalled)
 	}
-	if cm.RerankDiagnostics.Outcome != types.RerankOutcomeModelUnavailable || len(cm.SearchResult) != 2 {
-		t.Fatalf("diagnostics=%+v search=%d", cm.RerankDiagnostics, len(cm.SearchResult))
+	if cm.RerankDiagnostics.Outcome != types.RerankOutcomeModelUnavailable ||
+		cm.RerankDiagnostics.SelectionMode != "score_fallback" ||
+		len(cm.SearchResult) != 2 || len(cm.RerankResult) != 2 {
+		t.Fatalf("diagnostics=%+v search=%d rerank=%d",
+			cm.RerankDiagnostics, len(cm.SearchResult), len(cm.RerankResult))
 	}
 }
 
@@ -260,7 +291,9 @@ func TestMergeFallbackKeepsRerankTopK(t *testing.T) {
 // shown passages as the whole result set.
 func TestPluginRerankRecordsEarlyTruncation(t *testing.T) {
 	cm := &types.ChatManage{
-		PipelineRequest: types.PipelineRequest{RerankModelID: "rr-1", RerankTopK: 2, RerankThreshold: 0.3},
+		PipelineRequest: types.PipelineRequest{
+			EnableRerank: true, RerankModelID: "rr-1", RerankTopK: 2, RerankThreshold: 0.3,
+		},
 		PipelineState: types.PipelineState{
 			RewriteQuery: "q",
 			SearchResult: []*types.SearchResult{

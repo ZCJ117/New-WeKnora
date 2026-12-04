@@ -308,7 +308,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 
 	ranked := deduplicated
 	rerankRejected := 0
-	if t.rerankModel != nil && len(deduplicated) > 0 {
+	if len(deduplicated) > 0 {
 		reranked, err := t.rerankResults(ctx, query, deduplicated, mode == SearchModeKeyword)
 		if err != nil {
 			logger.Warnf(ctx, "[Tool][SearchKnowledge] Rerank failed, using retrieval order: %v", err)
@@ -862,25 +862,33 @@ func (t *SearchKnowledgeTool) concurrentSearchByTargets(
 	return allResults, failures, calls, embedFallbacks
 }
 
-// rerankResults scores all search results (including FAQ entries) with the
-// configured rerank model through the shared rerank stage, keeping those
-// that pass the threshold with composite scores, best first.
+// rerankResults scores all search results (including FAQ entries) through the
+// shared selection stage, keeping those that pass the threshold with composite
+// scores, best first.
 //
-// A failed rerank call degrades to the raw retrieval order. An empty result
-// is kept empty: the shared stage already preserves the top candidate down to
-// its fallback floor, so reaching zero means even the best match is below it.
+// Without a rerank model the shared stage selects deterministically by
+// retrieval evidence (score_fallback), so the agent does not receive the raw
+// retrieval order. A failed rerank call degrades to the same deterministic
+// selection. An empty result is kept empty: the shared stage already preserves
+// the top candidate down to its fallback floor, so reaching zero means even
+// the best match is below it.
 //
 // In keyword mode the rerank model only orders the hits. The exact-term
 // match is the evidence, and rerank models score a bare identifier such as
 // ERR_4012 low against the chunk that defines it, so filtering rejected
 // every hit and the empty result sent the model back to keyword mode again.
+// With no model in keyword mode the hits are returned untouched: there is no
+// score to order them by beyond the retrieval order they already hold.
 func (t *SearchKnowledgeTool) rerankResults(
 	ctx context.Context,
 	query string,
 	results []*searchResultWithMeta,
 	orderOnly bool,
 ) ([]*searchResultWithMeta, error) {
-	if len(results) == 0 || t.rerankModel == nil {
+	if len(results) == 0 {
+		return results, nil
+	}
+	if orderOnly && t.rerankModel == nil {
 		return results, nil
 	}
 
@@ -893,11 +901,24 @@ func (t *SearchKnowledgeTool) rerankResults(
 		threshold = math.Inf(-1)
 	}
 	_, vectorThreshold, _ := t.retrievalParams(0)
-	opts := reranking.Options{
+	mode := reranking.SelectionModeCrossEncoder
+	topK := searchKnowledgeMaxLimit
+	if t.rerankModel == nil {
+		mode = reranking.SelectionModeScoreFallback
+	}
+	if orderOnly {
+		topK = 0 // order only: no elbow, no MMR, no cut
+	}
+	opts := reranking.SelectOptions{
 		Threshold:        threshold,
-		FallbackMinScore: reranking.FallbackMinScore(t.searchTargets.HasRecallThresholdOverride()),
+		TopK:             topK,
 		MaxCandidates:    reranking.DefaultMaxCandidates,
+		FallbackMinScore: reranking.FallbackMinScore(t.searchTargets.HasRecallThresholdOverride()),
 		ImageKeepScore:   reranking.ImageKeepScoreFor(vectorThreshold),
+		MinKeep:          reranking.DefaultMinKeep,
+		ElbowFloor:       reranking.DefaultElbowFloor,
+		RelativeFloor:    reranking.DefaultRelativeFloor,
+		Mode:             mode,
 	}
 	if t.knowledgeBaseService != nil {
 		opts.LoadImage = t.knowledgeBaseService.ReadChunkImage
@@ -910,12 +931,7 @@ func (t *SearchKnowledgeTool) rerankResults(
 			}
 		}
 	}
-	res := reranking.Rerank(ctx, t.rerankModel, query, rows, opts)
-	if res.Diagnostics.Outcome == types.RerankOutcomeModelError {
-		logger.Warnf(ctx, "[Tool][SearchKnowledge] Rerank model failed, using raw retrieval results: %s",
-			res.Diagnostics.Error)
-		return results, nil
-	}
+	res := reranking.Select(ctx, t.rerankModel, query, rows, opts)
 
 	reranked := make([]*searchResultWithMeta, 0, len(res.Results))
 	for i, row := range res.Results {
@@ -923,8 +939,8 @@ func (t *SearchKnowledgeTool) rerankResults(
 		withMeta.SearchResult = row
 		reranked = append(reranked, &withMeta)
 	}
-	logger.Infof(ctx, "[Tool][SearchKnowledge] Reranked %d/%d results above threshold %.2f (%s)",
-		len(reranked), len(results), threshold, res.Diagnostics.Outcome)
+	logger.Infof(ctx, "[Tool][SearchKnowledge] Reranked %d/%d results (mode=%s outcome=%s elbow_k=%d)",
+		len(reranked), len(results), res.Diagnostics.SelectionMode, res.Diagnostics.Outcome, res.Diagnostics.ElbowK)
 	return reranked, nil
 }
 

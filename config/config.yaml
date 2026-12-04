@@ -22,6 +22,16 @@ conversation:
   enable_query_expansion: true
   enable_query_decomposition: true
   enable_rerank: true
+  rerank_min_keep: 4
+  rerank_elbow_floor: 0.35
+  rerank_relative_floor: 0.55
+  rerank_llm_fallback: true
+  rerank_llm_model_id: ""
+  rerank_llm_max_candidates: 20
+  rerank_llm_timeout_ms: 10000
+  rerank_llm_keep_top: 3
+  rerank_llm_passage_chars: 600
+  expand_neighbors_max_rank: 10
   rewrite_prompt_id: "default_rewrite"  # from prompt_templates/rewrite.yaml (content + user fields)
   generate_summary_prompt_id: "default_summary"  # from prompt_templates/generate_summary.yaml
   generate_kb_description_prompt_id: "default_kb_description"  # from prompt_templates/generate_kb_description.yaml

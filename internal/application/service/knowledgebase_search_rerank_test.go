@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/models/rerank"
+	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -109,7 +110,17 @@ func TestRerankCandidates_reranksAndKeepsModelSource(t *testing.T) {
 	s := &knowledgeBaseService{modelService: models}
 	diag := &types.RerankDiagnostics{ModelSource: types.RerankModelSourceRequest}
 
-	got := s.rerankCandidates(context.Background(), "rr-1", "q", rerankTestCandidates(), 0.3, 2, 0, diag)
+	opts := reranking.SelectOptions{
+		Threshold:        0.3,
+		TopK:             2,
+		MaxCandidates:    reranking.DefaultMaxCandidates,
+		FallbackMinScore: reranking.DefaultFallbackMinScore,
+		MinKeep:          reranking.DefaultMinKeep,
+		ElbowFloor:       reranking.DefaultElbowFloor,
+		RelativeFloor:    reranking.DefaultRelativeFloor,
+		Mode:             reranking.SelectionModeCrossEncoder,
+	}
+	got := s.rerankCandidates(context.Background(), "rr-1", "q", rerankTestCandidates(), opts, diag)
 
 	require.Len(t, got, 2)
 	assert.Equal(t, "c2", got[0].ID)
@@ -130,7 +141,7 @@ func TestRerankCandidates_degradesToRetrievalOrder(t *testing.T) {
 		loadErr error
 		want    types.RerankOutcome
 	}{
-		{name: "no model", modelID: "", want: types.RerankOutcomeNoModel},
+		{name: "no model", modelID: "", want: types.RerankOutcomeScoreFallback},
 		{
 			name: "model unavailable", modelID: "rr-1", loadErr: errors.New("bad credentials"),
 			want: types.RerankOutcomeModelUnavailable,
@@ -147,14 +158,50 @@ func TestRerankCandidates_degradesToRetrievalOrder(t *testing.T) {
 			s := &knowledgeBaseService{modelService: models}
 			diag := &types.RerankDiagnostics{}
 
-			got := s.rerankCandidates(context.Background(), tt.modelID, "q", rerankTestCandidates(), 0.3, 2, 0, diag)
+			opts := reranking.SelectOptions{
+				Threshold:        0.3,
+				TopK:             2,
+				MaxCandidates:    reranking.DefaultMaxCandidates,
+				FallbackMinScore: reranking.DefaultFallbackMinScore,
+				MinKeep:          reranking.DefaultMinKeep,
+				ElbowFloor:       reranking.DefaultElbowFloor,
+				RelativeFloor:    reranking.DefaultRelativeFloor,
+				Mode:             reranking.SelectionModeCrossEncoder,
+			}
+			got := s.rerankCandidates(context.Background(), tt.modelID, "q", rerankTestCandidates(), opts, diag)
 
 			require.Len(t, got, 2)
 			assert.Equal(t, "c1", got[0].ID)
 			assert.Equal(t, "c2", got[1].ID)
 			assert.Equal(t, tt.want, diag.Outcome)
 			assert.False(t, diag.Applied)
+			if diag.SelectionMode != "score_fallback" {
+				t.Fatalf("selection mode = %s, want score_fallback", diag.SelectionMode)
+			}
 		})
+	}
+}
+
+func TestRerankCandidates_noModelStillAppliesMMR(t *testing.T) {
+	t.Parallel()
+	models := newRerankModelService()
+	s := &knowledgeBaseService{modelService: models}
+	diag := &types.RerankDiagnostics{}
+	candidates := []*types.SearchResult{
+		{ID: "c1", Content: "alpha beta", Score: 0.9},
+		{ID: "c2", Content: "alpha beta", Score: 0.8},
+		{ID: "c3", Content: "gamma", Score: 0.7},
+	}
+	opts := reranking.SelectOptions{
+		TopK: 2, MinKeep: 1, ElbowFloor: -1, RelativeFloor: -1,
+		Mode: reranking.SelectionModeCrossEncoder,
+	}
+	got := s.rerankCandidates(context.Background(), "", "q", candidates, opts, diag)
+	if len(got) != 2 || got[0].ID != "c1" || got[1].ID != "c3" {
+		t.Fatalf("results = %+v", got)
+	}
+	if diag.Outcome != types.RerankOutcomeScoreFallback {
+		t.Fatalf("outcome = %s", diag.Outcome)
 	}
 }
 

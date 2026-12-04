@@ -72,10 +72,10 @@ def main():
     rows = []
     for probe in probes:
         question = probe["user_input"]
-        raw_answer, contexts = ask_one(
+        raw_answer, contexts, _ = ask_one(
             s, session_id, kb["id"], question, clean=False, agent_id=args.agent_id or None)
         if probe.get("follow_up"):
-            raw_answer, contexts = ask_one(
+            raw_answer, contexts, _ = ask_one(
                 s, session_id, kb["id"], probe["follow_up"], clean=False,
                 agent_id=args.agent_id or None)
         failures, manual = evaluate_assertions(raw_answer, contexts, probe["assertions"])

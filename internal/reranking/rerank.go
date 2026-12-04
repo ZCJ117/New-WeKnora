@@ -26,6 +26,12 @@ const (
 	// when nothing passes the threshold. Below it, returning nothing beats
 	// forcing an irrelevant result on the caller.
 	DefaultFallbackMinScore = 0.15
+	// DefaultMinKeep is the minimum number of threshold-passing rows kept
+	// before MMR. A score cliff cannot cut below this.
+	DefaultMinKeep = 4
+	// DefaultElbowFloor keeps rows whose final score is at least this fraction
+	// of the top final score.
+	DefaultElbowFloor = 0.35
 
 	// A threshold above degradeFloor that rejects every candidate is retried
 	// at degradeFactor times itself, but never below degradeFloor.
@@ -87,6 +93,20 @@ type Options struct {
 	// ErrSearchNothing for a weak-relevance context set; callers that omit it
 	// keep the old empty-result behaviour.
 	FallbackKeepTop int
+	// MinKeep is the minimum number of rows kept before MMR. Zero uses
+	// DefaultMinKeep; negative disables the minimum.
+	MinKeep int
+	// ElbowFloor cuts the ranked tail at a score cliff: keep rows whose score
+	// is at least top*ElbowFloor, never fewer than MinKeep, never more than
+	// TopK. Zero uses DefaultElbowFloor; negative disables the elbow.
+	ElbowFloor float64
+	// AlwaysKeepTop re-admits the N highest-retrieval-score candidates a
+	// threshold rejected, marked KeptByAlwaysKeepTop, and guarantees they
+	// survive MMR. Used only by the LLM path; zero disables.
+	AlwaysKeepTop int
+	// SelectionMode labels the caller's selection mode for observability.
+	// Rerank records it before the deferred selection event fires.
+	SelectionMode string
 }
 
 // Result is the outcome of a rerank run.
@@ -125,6 +145,7 @@ func Rerank(
 		Diagnostics: types.RerankDiagnostics{
 			Threshold:          opts.Threshold,
 			EffectiveThreshold: opts.Threshold,
+			SelectionMode:      opts.SelectionMode,
 		},
 	}
 
@@ -182,13 +203,29 @@ func Rerank(
 	}
 
 	passing, outcome, effective := applyThreshold(valid, opts)
+	hadPassing := len(passing) > 0
+	passing, alwaysKeep, forced := forceIncludeTop(passing, valid, res.Candidates, opts.AlwaysKeepTop)
+	if forced > 0 && !hadPassing {
+		outcome = types.RerankOutcomeAllBelowThresholdKept
+	}
 	res.Diagnostics.Outcome = outcome
 	res.Diagnostics.EffectiveThreshold = effective
+	res.Diagnostics.DroppedByThreshold = len(res.Candidates) - len(passing)
+	res.Diagnostics.MinKeep = effectiveMinKeep(opts.MinKeep)
+	res.Diagnostics.ElbowFloor = effectiveElbowFloor(opts.ElbowFloor)
+	res.Diagnostics.AlwaysKeepTop = opts.AlwaysKeepTop
 
 	scored := make([]*types.SearchResult, 0, len(passing))
 	scoredIdx := make([]int, 0, len(passing))
 	for _, rr := range passing {
-		scored = append(scored, scoredCopy(res.Candidates[rr.Index], rr.RelevanceScore, opts.FAQScoreBoost))
+		row := scoredCopy(res.Candidates[rr.Index], rr.RelevanceScore, opts.FAQScoreBoost)
+		if opts.SelectionMode != "" {
+			row.Metadata["selection_mode"] = opts.SelectionMode
+		}
+		if alwaysKeep[rr.Index] {
+			row.Metadata[types.MetadataKeptBy] = types.KeptByAlwaysKeepTop
+		}
+		scored = append(scored, row)
 		scoredIdx = append(scoredIdx, candidateIdx[rr.Index])
 	}
 	order := make([]int, len(scored))
@@ -210,18 +247,78 @@ func Rerank(
 		sortedIdx[i] = scoredIdx[o]
 	}
 
+	type alwaysKeepRow struct {
+		row      *types.SearchResult
+		inputIdx int
+	}
+	alwaysKeepRows := make([]alwaysKeepRow, 0, len(alwaysKeep))
+	for i, row := range res.Scored {
+		if row.Metadata[types.MetadataKeptBy] == types.KeptByAlwaysKeepTop {
+			alwaysKeepRows = append(alwaysKeepRows, alwaysKeepRow{row: row, inputIdx: sortedIdx[i]})
+		}
+	}
+
 	picks := make([]int, len(res.Scored))
 	for i := range picks {
 		picks[i] = i
 	}
+	k := len(res.Scored)
 	if opts.TopK > 0 {
-		picks = SelectMMR(ctx, res.Scored, min(opts.TopK, len(res.Scored)), DefaultMMRLambda)
+		k = elbowK(res.Scored, opts.MinKeep, opts.ElbowFloor, min(opts.TopK, len(res.Scored)))
+		picks = SelectMMR(ctx, res.Scored, k, DefaultMMRLambda)
 	}
-	res.Results = make([]*types.SearchResult, 0, len(picks))
-	res.Indices = make([]int, 0, len(picks))
+	res.Diagnostics.ElbowK = k
+	res.Diagnostics.DroppedByElbow = len(res.Scored) - k
+	if res.Diagnostics.DroppedByElbow < 0 {
+		res.Diagnostics.DroppedByElbow = 0
+	}
+
+	type pickedRow struct {
+		row      *types.SearchResult
+		inputIdx int
+		ord      int
+	}
+	chosen := make([]pickedRow, 0, len(picks))
 	for _, p := range picks {
-		res.Results = append(res.Results, res.Scored[p])
-		res.Indices = append(res.Indices, sortedIdx[p])
+		chosen = append(chosen, pickedRow{row: res.Scored[p], inputIdx: sortedIdx[p], ord: p})
+	}
+	sort.SliceStable(chosen, func(i, j int) bool {
+		if chosen[i].row.Score != chosen[j].row.Score {
+			return chosen[i].row.Score > chosen[j].row.Score
+		}
+		// FAQ boosts cap at 1 and tie; keep the pre-boost relevance order
+		// that Scored already established instead of input order.
+		if PreBoostScore(chosen[i].row) != PreBoostScore(chosen[j].row) {
+			return PreBoostScore(chosen[i].row) > PreBoostScore(chosen[j].row)
+		}
+		// Exact ties keep their position in Scored (relevance/model order for
+		// the fallback path), not the input order pre-MMR returned.
+		return chosen[i].ord < chosen[j].ord
+	})
+	res.Results = make([]*types.SearchResult, 0, len(chosen)+len(alwaysKeepRows))
+	res.Indices = make([]int, 0, len(chosen)+len(alwaysKeepRows))
+	for _, c := range chosen {
+		res.Results = append(res.Results, c.row)
+		res.Indices = append(res.Indices, c.inputIdx)
+	}
+	selected := make(map[*types.SearchResult]bool, len(chosen))
+	for _, c := range chosen {
+		selected[c.row] = true
+	}
+	reappended := 0
+	for _, ak := range alwaysKeepRows {
+		if selected[ak.row] {
+			continue
+		}
+		res.Results = append(res.Results, ak.row)
+		res.Indices = append(res.Indices, ak.inputIdx)
+		reappended++
+	}
+	if opts.TopK > 0 {
+		res.Diagnostics.DroppedByElbow = len(res.Scored) - k - reappended
+		if res.Diagnostics.DroppedByElbow < 0 {
+			res.Diagnostics.DroppedByElbow = 0
+		}
 	}
 	for _, k := range keptImages(ctx, res.Candidates, valid, passing, scoredAsImage, opts) {
 		kept := scoredCopy(res.Candidates[k.Index], k.RelevanceScore, opts.FAQScoreBoost)
@@ -409,4 +506,114 @@ func PreBoostScore(r *types.SearchResult) float64 {
 		}
 	}
 	return r.Score
+}
+
+func effectiveMinKeep(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v == 0 {
+		return DefaultMinKeep
+	}
+	return v
+}
+
+func effectiveElbowFloor(v float64) float64 {
+	if v == 0 {
+		return DefaultElbowFloor
+	}
+	return v
+}
+
+// elbowK returns the number of ranked rows to keep before MMR. It keeps every
+// row whose score is at least top*floor, but never fewer than minKeep and
+// never more than limit. A negative floor disables the elbow; a non-positive
+// top score has no cliff to find, so limit is returned.
+func elbowK(rows []*types.SearchResult, minKeep int, floor float64, limit int) int {
+	n := len(rows)
+	if n == 0 {
+		return 0
+	}
+	if limit <= 0 || limit > n {
+		limit = n
+	}
+	minKeep = effectiveMinKeep(minKeep)
+	if minKeep > limit {
+		minKeep = limit
+	}
+	if floor < 0 {
+		return limit
+	}
+	if floor == 0 {
+		floor = DefaultElbowFloor
+	}
+	top := 0.0
+	for _, r := range rows {
+		if r != nil && r.Score > top {
+			top = r.Score
+		}
+	}
+	if top <= 0 {
+		return limit
+	}
+	count := 0
+	for _, r := range rows {
+		if r != nil && r.Score >= top*floor {
+			count++
+		}
+	}
+	if count < minKeep {
+		count = minKeep
+	}
+	if count > limit {
+		count = limit
+	}
+	return count
+}
+
+// forceIncludeTop re-admits the n highest-retrieval-score candidates that the
+// threshold rejected. It returns the extended passing list, the positions that
+// were added, and how many were added. Graph hits are never forced: their
+// retrieval score is zero and they are preserved by their own path.
+func forceIncludeTop(
+	passing []rerank.RankResult,
+	scores []rerank.RankResult,
+	candidates []*types.SearchResult,
+	n int,
+) ([]rerank.RankResult, map[int]bool, int) {
+	if n <= 0 || len(candidates) == 0 {
+		return passing, nil, 0
+	}
+	inPassing := make(map[int]bool, len(passing))
+	for _, s := range passing {
+		inPassing[s.Index] = true
+	}
+	scoreByIndex := make(map[int]float64, len(scores))
+	for _, s := range scores {
+		scoreByIndex[s.Index] = s.RelevanceScore
+	}
+	order := make([]int, 0, len(candidates))
+	for i, r := range candidates {
+		if r != nil && r.MatchType != types.MatchTypeGraph {
+			order = append(order, i)
+		}
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		return candidates[order[a]].Score > candidates[order[b]].Score
+	})
+	if len(order) > n {
+		order = order[:n]
+	}
+	alwaysKeep := make(map[int]bool, n)
+	added := 0
+	out := passing
+	for _, idx := range order {
+		if inPassing[idx] {
+			continue
+		}
+		out = append(out, rerank.RankResult{Index: idx, RelevanceScore: scoreByIndex[idx]})
+		alwaysKeep[idx] = true
+		added++
+	}
+	return out, alwaysKeep, added
 }

@@ -6,6 +6,7 @@ import (
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -134,8 +135,7 @@ func (s *knowledgeBaseService) HybridSearchWithRerank(ctx context.Context,
 	}
 	diag.CandidateCount = len(candidates)
 
-	final := s.rerankCandidates(modelCtx, modelID, params.QueryText, candidates, threshold, topK,
-		reranking.ImageKeepScoreFor(params.VectorThreshold), diag)
+	final := s.rerankCandidates(modelCtx, modelID, params.QueryText, candidates, s.rerankSelectOptions(params, threshold, topK), diag)
 	diag.ResultCount = len(final)
 	logger.Infof(ctx, "Hybrid search rerank: kb=%s model=%s(%s) outcome=%s candidates=%d results=%d",
 		secutils.SanitizeForLog(id), modelID, modelSource, diag.Outcome, len(candidates), len(final))
@@ -151,49 +151,71 @@ func (s *knowledgeBaseService) HybridSearchWithRerank(ctx context.Context,
 	return out, nil
 }
 
-// rerankCandidates reranks candidates with modelID and returns at most topK
-// rows. When the model is missing or fails, it records why in diag and
-// returns the retrieval order instead.
+// rerankSelectOptions builds the selection options for a retrieval API
+// request: the requested threshold and top_k, fixed deterministic-fallback
+// defaults (MinKeep=4, ElbowFloor=0.35, RelativeFloor=0.55), and the same
+// image handling the rerank core always had.
+func (s *knowledgeBaseService) rerankSelectOptions(
+	params types.SearchParams,
+	threshold float64,
+	topK int,
+) reranking.SelectOptions {
+	return reranking.SelectOptions{
+		Threshold:        threshold,
+		TopK:             topK,
+		MaxCandidates:    reranking.DefaultMaxCandidates,
+		FallbackMinScore: reranking.DefaultFallbackMinScore,
+		LoadImage:        s.ReadChunkImage,
+		ImageKeepScore:   reranking.ImageKeepScoreFor(params.VectorThreshold),
+		MinKeep:          reranking.DefaultMinKeep,
+		ElbowFloor:       reranking.DefaultElbowFloor,
+		RelativeFloor:    reranking.DefaultRelativeFloor,
+		Mode:             reranking.SelectionModeCrossEncoder,
+	}
+}
+
+// rerankCandidates selects at most opts.TopK rows. A missing model, a load
+// failure and a model call failure all degrade to deterministic selection;
+// the outcome records the model failure while selection_mode says
+// score_fallback. The retrieval order is never returned unfiltered.
 func (s *knowledgeBaseService) rerankCandidates(
 	ctx context.Context,
 	modelID, query string,
 	candidates []*types.SearchResult,
-	threshold float64,
-	topK int,
-	imageKeepScore float64,
+	opts reranking.SelectOptions,
 	diag *types.RerankDiagnostics,
 ) []*types.SearchResult {
-	retrievalOrder := candidates[:min(len(candidates), topK)]
 	if len(candidates) == 0 {
 		diag.Outcome = types.RerankOutcomeNoCandidates
 		return nil
 	}
-	if modelID == "" {
-		diag.Outcome = types.RerankOutcomeNoModel
-		return retrievalOrder
-	}
-	model, err := s.modelService.GetRerankModel(ctx, modelID)
-	if err != nil {
-		logger.Warnf(ctx, "Rerank model %s unavailable, keeping retrieval order: %v", modelID, err)
-		diag.Outcome = types.RerankOutcomeModelUnavailable
-		diag.Error = err.Error()
-		return retrievalOrder
-	}
+	// questions_skipped must reach the passages regardless of which path
+	// scores them, so mark before any selection.
 	s.markSkipGeneratedQuestions(ctx, candidates)
 
-	res := reranking.Rerank(ctx, model, query, candidates, reranking.Options{
-		Threshold:        threshold,
-		TopK:             topK,
-		FallbackMinScore: reranking.DefaultFallbackMinScore,
-		LoadImage:        s.ReadChunkImage,
-		ImageKeepScore:   imageKeepScore,
-	})
-	modelSource := diag.ModelSource
-	*diag = res.Diagnostics
-	diag.ModelID, diag.ModelSource = modelID, modelSource
-	if diag.Outcome == types.RerankOutcomeModelError {
-		return retrievalOrder
+	var scorer rerank.Reranker
+	if modelID != "" {
+		model, err := s.modelService.GetRerankModel(ctx, modelID)
+		if err != nil {
+			logger.Warnf(ctx, "Rerank model %s unavailable, using deterministic selection: %v", modelID, err)
+			opts.Mode = reranking.SelectionModeScoreFallback
+			res := reranking.Select(ctx, nil, query, candidates, opts)
+			source := diag.ModelSource
+			*diag = res.Diagnostics
+			diag.ModelID, diag.ModelSource = modelID, source
+			diag.Outcome = types.RerankOutcomeModelUnavailable
+			diag.Error = err.Error()
+			return res.Results
+		}
+		scorer = model
+	} else {
+		opts.Mode = reranking.SelectionModeScoreFallback
 	}
+
+	res := reranking.Select(ctx, scorer, query, candidates, opts)
+	source := diag.ModelSource
+	*diag = res.Diagnostics
+	diag.ModelID, diag.ModelSource = modelID, source
 	return res.Results
 }
 

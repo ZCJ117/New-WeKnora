@@ -54,7 +54,7 @@ func TestExpandShortContextResolvesSharedKBNeighbors(t *testing.T) {
 		ID: "base", KnowledgeID: "doc", ChunkType: string(types.ChunkTypeText), Content: "shared base body",
 	}
 
-	got := plugin.expandShortContextWithNeighbors(ctx, []*types.SearchResult{result})
+	got := plugin.expandShortContextWithNeighbors(ctx, []*types.SearchResult{result}, 0)
 	for _, want := range []string{"shared previous body", "shared base body", "shared next body"} {
 		if !strings.Contains(got[0].Content, want) {
 			t.Fatalf("shared neighbor expansion missing %q: %q", want, got[0].Content)
@@ -82,7 +82,7 @@ func TestExpandShortContextKeepsHitWhenNeighborIsLong(t *testing.T) {
 		ID: "base", KnowledgeID: "doc", ChunkType: string(types.ChunkTypeText), Content: "the matched heading",
 	}
 
-	got := plugin.expandShortContextWithNeighbors(ctx, []*types.SearchResult{result})
+	got := plugin.expandShortContextWithNeighbors(ctx, []*types.SearchResult{result}, 0)
 	content := got[0].Content
 	if !strings.Contains(content, "the matched heading") {
 		t.Fatalf("the retrieval hit was cut out of the expanded context: %d runes", runeLen(content))

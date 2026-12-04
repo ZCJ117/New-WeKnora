@@ -7,6 +7,10 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+// DefaultExpandNeighborsMaxRank bounds neighbor expansion to this many top
+// context results when the configured max rank is 0.
+const DefaultExpandNeighborsMaxRank = 10
+
 // expandShortContextWithNeighbors expands the short context with neighbors.
 //
 // Lookups are not tenant scoped: hits from an org-shared KB belong to the
@@ -17,6 +21,7 @@ import (
 func (p *PluginMerge) expandShortContextWithNeighbors(
 	ctx context.Context,
 	results []*types.SearchResult,
+	maxRank int,
 ) []*types.SearchResult {
 	const (
 		minLen = 350
@@ -26,6 +31,12 @@ func (p *PluginMerge) expandShortContextWithNeighbors(
 	if len(results) == 0 || p.chunkRepo == nil {
 		return results
 	}
+	if maxRank < 0 {
+		return results
+	}
+	if maxRank == 0 {
+		maxRank = DefaultExpandNeighborsMaxRank
+	}
 
 	type targetInfo struct {
 		result *types.SearchResult
@@ -34,7 +45,10 @@ func (p *PluginMerge) expandShortContextWithNeighbors(
 	targets := make([]targetInfo, 0)
 	baseIDsSet := make(map[string]struct{})
 
-	for _, r := range results {
+	for rank, r := range results {
+		if rank >= maxRank {
+			break
+		}
 		if r == nil || r.ID == "" || r.Content == "" {
 			continue
 		}

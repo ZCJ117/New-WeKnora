@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ChatRerankFallbackKeepTop is the number of positive-scoring candidates the
@@ -53,6 +54,23 @@ type PipelineRequest struct {
 	// sets it to 5; the retrieval-only search API leaves it zero so an
 	// all-rejected rerank still returns an empty result there.
 	RerankFallbackKeepTop int `json:"-"`
+	// EnableRerank is the quick-answer master switch. False skips selection
+	// and leaves retrieval results untouched.
+	EnableRerank bool `json:"-"`
+	// Precision controls for the rerank selection stage. Zero values fall
+	// back to the shared defaults; negative values disable the mechanism.
+	RerankMinKeep          int           `json:"-"`
+	RerankElbowFloor       float64       `json:"-"`
+	RerankRelativeFloor    float64       `json:"-"`
+	RerankLLMFallback      bool          `json:"-"`
+	RerankLLMModelID       string        `json:"-"`
+	RerankLLMMaxCandidates int           `json:"-"`
+	RerankLLMTimeout       time.Duration `json:"-"`
+	RerankLLMKeepTop       int           `json:"-"`
+	RerankLLMPassageChars  int           `json:"-"`
+	// ExpandNeighborsMaxRank bounds neighbor expansion to the top-ranked
+	// merged rows. Zero uses 10; negative disables expansion.
+	ExpandNeighborsMaxRank int `json:"-"`
 
 	// ChatModelTenantID is set internally after authorizing the source KB.
 	// It scopes only ChatModelID lookups, never retrieval or message storage.
@@ -367,6 +385,17 @@ func (c *ChatManage) Clone() *ChatManage {
 			RerankTopK:               c.RerankTopK,
 			RerankThreshold:          c.RerankThreshold,
 			RerankFallbackKeepTop:    c.RerankFallbackKeepTop,
+			EnableRerank:             c.EnableRerank,
+			RerankMinKeep:            c.RerankMinKeep,
+			RerankElbowFloor:         c.RerankElbowFloor,
+			RerankRelativeFloor:      c.RerankRelativeFloor,
+			RerankLLMFallback:        c.RerankLLMFallback,
+			RerankLLMModelID:         c.RerankLLMModelID,
+			RerankLLMMaxCandidates:   c.RerankLLMMaxCandidates,
+			RerankLLMTimeout:         c.RerankLLMTimeout,
+			RerankLLMKeepTop:         c.RerankLLMKeepTop,
+			RerankLLMPassageChars:    c.RerankLLMPassageChars,
+			ExpandNeighborsMaxRank:   c.ExpandNeighborsMaxRank,
 			ChatModelID:              c.ChatModelID,
 			ChatModelTenantID:        c.ChatModelTenantID,
 			SummaryConfig:            c.SummaryConfig,

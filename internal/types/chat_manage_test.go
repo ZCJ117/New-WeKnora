@@ -90,3 +90,27 @@ func TestChatManageNeedsRetrieval(t *testing.T) {
 		})
 	}
 }
+
+func TestChatManageCloneCopiesPrecisionConfig(t *testing.T) {
+	original := &ChatManage{PipelineRequest: PipelineRequest{
+		EnableRerank:           true,
+		RerankMinKeep:          4,
+		RerankElbowFloor:       0.35,
+		RerankRelativeFloor:    0.55,
+		RerankLLMFallback:      true,
+		RerankLLMModelID:       "chat-1",
+		RerankLLMMaxCandidates: 20,
+		RerankLLMTimeout:       10,
+		RerankLLMKeepTop:       3,
+		RerankLLMPassageChars:  600,
+		ExpandNeighborsMaxRank: 10,
+	}}
+	got := original.Clone()
+	if !got.EnableRerank || got.RerankMinKeep != 4 || got.RerankElbowFloor != 0.35 ||
+		got.RerankRelativeFloor != 0.55 || !got.RerankLLMFallback ||
+		got.RerankLLMModelID != "chat-1" || got.RerankLLMMaxCandidates != 20 ||
+		got.RerankLLMTimeout != 10 || got.RerankLLMKeepTop != 3 ||
+		got.RerankLLMPassageChars != 600 || got.ExpandNeighborsMaxRank != 10 {
+		t.Fatalf("Clone() lost precision config: %+v", got.PipelineRequest)
+	}
+}

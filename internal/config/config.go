@@ -174,6 +174,16 @@ type ConversationConfig struct {
 	ContextMaxPerDocument    int            `yaml:"context_max_per_document"         json:"context_max_per_document"`
 	ContextMaxChars          int            `yaml:"context_max_chars"               json:"context_max_chars"`
 	EnableRerank             bool           `yaml:"enable_rerank"                    json:"enable_rerank"`
+	RerankMinKeep            int            `yaml:"rerank_min_keep"            json:"rerank_min_keep"`
+	RerankElbowFloor         float64        `yaml:"rerank_elbow_floor"         json:"rerank_elbow_floor"`
+	RerankRelativeFloor      float64        `yaml:"rerank_relative_floor"      json:"rerank_relative_floor"`
+	RerankLLMFallback        bool           `yaml:"rerank_llm_fallback"        json:"rerank_llm_fallback"`
+	RerankLLMModelID         string         `yaml:"rerank_llm_model_id"        json:"rerank_llm_model_id"`
+	RerankLLMMaxCandidates   int            `yaml:"rerank_llm_max_candidates"  json:"rerank_llm_max_candidates"`
+	RerankLLMTimeoutMS       int            `yaml:"rerank_llm_timeout_ms"      json:"rerank_llm_timeout_ms"`
+	RerankLLMKeepTop         int            `yaml:"rerank_llm_keep_top"        json:"rerank_llm_keep_top"`
+	RerankLLMPassageChars    int            `yaml:"rerank_llm_passage_chars"   json:"rerank_llm_passage_chars"`
+	ExpandNeighborsMaxRank   int            `yaml:"expand_neighbors_max_rank"  json:"expand_neighbors_max_rank"`
 	Summary                  *SummaryConfig `yaml:"summary"                          json:"summary"`
 
 	// Prompt template ID fields — resolved to text by backfillConversationDefaults

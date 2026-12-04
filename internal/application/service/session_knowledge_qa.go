@@ -141,6 +141,17 @@ func (s *sessionService) KnowledgeQA(
 			RerankTopK:               s.cfg.Conversation.RerankTopK,
 			RerankThreshold:          s.cfg.Conversation.RerankThreshold,
 			RerankFallbackKeepTop:    types.ChatRerankFallbackKeepTop,
+			EnableRerank:             s.cfg.Conversation.EnableRerank,
+			RerankMinKeep:            s.cfg.Conversation.RerankMinKeep,
+			RerankElbowFloor:         s.cfg.Conversation.RerankElbowFloor,
+			RerankRelativeFloor:      s.cfg.Conversation.RerankRelativeFloor,
+			RerankLLMFallback:        s.cfg.Conversation.RerankLLMFallback,
+			RerankLLMModelID:         s.cfg.Conversation.RerankLLMModelID,
+			RerankLLMMaxCandidates:   s.cfg.Conversation.RerankLLMMaxCandidates,
+			RerankLLMTimeout:         time.Duration(s.cfg.Conversation.RerankLLMTimeoutMS) * time.Millisecond,
+			RerankLLMKeepTop:         s.cfg.Conversation.RerankLLMKeepTop,
+			RerankLLMPassageChars:    s.cfg.Conversation.RerankLLMPassageChars,
+			ExpandNeighborsMaxRank:   s.cfg.Conversation.ExpandNeighborsMaxRank,
 			ChatModelID:              chatModelID,
 			ChatModelTenantID:        chatModelTenantID,
 			SummaryConfig:            summaryConfig,
@@ -982,11 +993,16 @@ func (s *sessionService) SearchKnowledge(ctx context.Context,
 			RerankModelID:        rerankModelID,
 			RerankTopK:           rc.GetEffectiveRerankTopK(),
 			RerankThreshold:      rc.GetEffectiveRerankThreshold(),
+			// The bare retrieval API must stay deterministic and LLM-free.
+			RerankLLMFallback: false,
 		},
 		PipelineState: types.PipelineState{
 			RewriteQuery: query,
 		},
 	}
+	// Rerank is resolved above; a nil model ID means the deterministic
+	// score fallback, which is still a selection, not a disable.
+	chatManage.EnableRerank = !rerankDisabled
 	applyKnowledgeSearchOverrides(chatManage, opts)
 
 	results, err := s.runKnowledgeSearchPipeline(ctx, chatManage, len(searchTargets))
@@ -998,6 +1014,13 @@ func (s *sessionService) SearchKnowledge(ctx context.Context,
 	switch {
 	case rerankDisabled:
 		diag = &types.RerankDiagnostics{Outcome: types.RerankOutcomeDisabled}
+	case unavailable != nil && diag != nil:
+		// The score fallback did run; keep its selection diagnostics and
+		// only mark why the configured model was not used.
+		diag.Outcome = types.RerankOutcomeModelUnavailable
+		diag.Error = unavailable.Error
+		diag.ModelID = unavailable.ModelID
+		diag.Threshold, diag.EffectiveThreshold = chatManage.RerankThreshold, chatManage.RerankThreshold
 	case unavailable != nil:
 		diag = unavailable
 		diag.Threshold, diag.EffectiveThreshold = chatManage.RerankThreshold, chatManage.RerankThreshold
@@ -1014,7 +1037,7 @@ func (s *sessionService) SearchKnowledge(ctx context.Context,
 	if rerankDisabled {
 		diag.ModelSource = ""
 	}
-	if rerankDisabled || unavailable != nil {
+	if rerankDisabled {
 		// The rerank stage did not run; the results are the retrieval order.
 		diag.CandidateCount = len(results)
 	}

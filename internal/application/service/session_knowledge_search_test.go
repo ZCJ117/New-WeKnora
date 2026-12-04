@@ -171,6 +171,10 @@ func TestSearchKnowledge_unavailableModelDegradesToRetrievalOrder(t *testing.T) 
 	assert.Equal(t, types.RerankOutcomeModelUnavailable, d.Outcome)
 	assert.Equal(t, "bad credentials", d.Error)
 	assert.Equal(t, types.RerankModelSourceTenant, d.ModelSource)
+	// The score fallback still ran, so its selection diagnostics survive.
+	assert.Equal(t, "score_fallback", d.SelectionMode)
+	assert.Equal(t, 3, d.CandidateCount)
+	assert.Equal(t, 3, d.ResultCount)
 }
 
 func TestSearchKnowledge_rejectsUnknownRequestedModel(t *testing.T) {

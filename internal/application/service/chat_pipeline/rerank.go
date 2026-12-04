@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -64,26 +65,42 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 		})
 		return next()
 	}
-	if chatManage.RerankModelID == "" {
-		diag.Outcome = types.RerankOutcomeNoModel
-		pipelineWarn(ctx, "Rerank", "skip", map[string]interface{}{
-			"reason": "empty_model_id",
+	if !chatManage.EnableRerank {
+		diag.Outcome = types.RerankOutcomeDisabled
+		diag.SelectionMode = string(reranking.SelectionModeDisabled)
+		pipelineInfo(ctx, "Rerank", "skip", map[string]interface{}{
+			"reason": "disabled",
 		})
 		return next()
 	}
 
-	// Get rerank model from service. A model that cannot be loaded (deleted,
-	// misconfigured) degrades to retrieval order like a failed rerank call,
-	// as the search APIs do, rather than failing every turn of the session.
-	rerankModel, err := p.modelService.GetRerankModel(ctx, chatManage.RerankModelID)
-	if err != nil {
-		diag.Outcome = types.RerankOutcomeModelUnavailable
-		diag.Error = err.Error()
-		pipelineWarn(ctx, "Rerank", "get_model_fallback", map[string]interface{}{
-			"model_id": chatManage.RerankModelID,
-			"error":    err.Error(),
-		})
-		return next()
+	mode := reranking.SelectionModeScoreFallback
+	var scorer rerank.Reranker
+	var modelErr error
+	if chatManage.RerankModelID != "" {
+		m, err := p.modelService.GetRerankModel(ctx, chatManage.RerankModelID)
+		if err == nil {
+			scorer, mode = m, reranking.SelectionModeCrossEncoder
+		} else {
+			modelErr = err
+			pipelineWarn(ctx, "Rerank", "get_model_fallback", map[string]interface{}{
+				"model_id": chatManage.RerankModelID,
+				"error":    err.Error(),
+			})
+		}
+	}
+	llmModelID := ""
+	if scorer == nil && chatManage.RerankLLMFallback {
+		llm, err := p.resolveLLMReranker(ctx, chatManage)
+		if err == nil {
+			scorer, mode = llm, reranking.SelectionModeLLMFallback
+			llmModelID = llm.GetModelID()
+		} else {
+			diag.LLMError = err.Error()
+			if modelErr == nil {
+				modelErr = err
+			}
+		}
 	}
 
 	rerankCtx, rerankSpan := langfuse.GetManager().StartSpan(ctx, langfuse.SpanOptions{
@@ -106,13 +123,30 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 	logRerankInputScoreSample(ctx, chatManage.SearchResult)
 	p.skipDisabledGeneratedQuestions(ctx, chatManage.SearchResult)
 
-	opts := reranking.Options{
+	opts := reranking.SelectOptions{
 		Threshold:        chatManage.RerankThreshold,
 		TopK:             max(1, chatManage.RerankTopK),
 		MaxCandidates:    max(reranking.DefaultMaxCandidates, chatManage.RerankTopK),
 		FallbackMinScore: reranking.FallbackMinScore(chatManage.SearchTargets.HasRecallThresholdOverride()),
 		ImageKeepScore:   reranking.ImageKeepScoreFor(chatManage.VectorThreshold),
 		FallbackKeepTop:  chatManage.RerankFallbackKeepTop,
+		MinKeep:          chatManage.RerankMinKeep,
+		ElbowFloor:       chatManage.RerankElbowFloor,
+		RelativeFloor:    chatManage.RerankRelativeFloor,
+		Mode:             mode,
+	}
+	if mode == reranking.SelectionModeLLMFallback {
+		opts.MaxCandidates = chatManage.RerankLLMMaxCandidates
+		if opts.MaxCandidates <= 0 {
+			opts.MaxCandidates = 20
+		}
+		opts.AlwaysKeepTop = chatManage.RerankLLMKeepTop
+		if opts.AlwaysKeepTop == 0 {
+			opts.AlwaysKeepTop = 3
+		}
+		if opts.AlwaysKeepTop < 0 {
+			opts.AlwaysKeepTop = 0
+		}
 	}
 	if p.kbService != nil {
 		opts.LoadImage = p.kbService.ReadChunkImage
@@ -120,24 +154,22 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 	if chatManage.FAQPriorityEnabled {
 		opts.FAQScoreBoost = chatManage.FAQScoreBoost
 	}
-	res := reranking.Rerank(ctx, rerankModel, chatManage.RewriteQuery, chatManage.SearchResult, opts)
+	llmErr := diag.LLMError
+	res := reranking.Select(ctx, scorer, chatManage.RewriteQuery, chatManage.SearchResult, opts)
 	*diag = res.Diagnostics
 	diag.ModelID = chatManage.RerankModelID
-
-	if diag.Outcome == types.RerankOutcomeModelError {
-		// Rerank API failed — fall back to the retrieval results so the
-		// pipeline can still return something useful to the caller.
-		pipelineWarn(ctx, "Rerank", "api_error_fallback", map[string]interface{}{
-			"error":         diag.Error,
-			"candidate_cnt": diag.CandidateCount,
-		})
-		chatManage.SearchResult = res.Results
-		rerankSpan.Finish(map[string]interface{}{
-			"stage":           "api_error_fallback",
-			"candidate_count": diag.CandidateCount,
-			"error":           diag.Error,
-		}, nil, nil)
-		return next()
+	diag.LLMModelID = llmModelID
+	diag.LLMError = llmErr
+	if scorer == nil && chatManage.RerankModelID != "" && modelErr != nil {
+		diag.Outcome = types.RerankOutcomeModelUnavailable
+		diag.Error = modelErr.Error()
+		diag.SelectionMode = string(reranking.SelectionModeScoreFallback)
+	}
+	if mode == reranking.SelectionModeLLMFallback && diag.Outcome == types.RerankOutcomeModelError {
+		diag.LLMError = diag.Error
+		diag.Outcome = types.RerankOutcomeScoreFallback
+		diag.Error = ""
+		diag.SelectionMode = string(reranking.SelectionModeScoreFallback)
 	}
 
 	chatManage.RerankResult = res.Results
@@ -168,10 +200,12 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 	if dropped := len(chatManage.SearchResult) - len(chatManage.RerankResult); dropped > 0 {
 		chatManage.RecordRetrievalCut(types.RetrievalStageRerank, len(chatManage.SearchResult))
 		pipelineInfo(ctx, "Rerank", "truncation", map[string]interface{}{
-			"stage":      types.RetrievalStageRerank,
-			"candidates": len(chatManage.SearchResult),
-			"kept":       len(chatManage.RerankResult),
-			"dropped":    dropped,
+			"stage":            types.RetrievalStageRerank,
+			"candidates":       len(chatManage.SearchResult),
+			"kept":             len(chatManage.RerankResult),
+			"dropped":          dropped,
+			"elbow_k":          diag.ElbowK,
+			"dropped_by_elbow": diag.DroppedByElbow,
 		})
 	}
 	pipelineInfo(ctx, "Rerank", "output", map[string]interface{}{
@@ -204,24 +238,82 @@ func buildRerankSpanOutput(res *reranking.Result, chatManage *types.ChatManage) 
 	}
 
 	out := map[string]interface{}{
-		"candidate_count":     len(candidates),
-		"model_result_count":  len(modelScores),
-		"composite_count":     len(res.Scored),
-		"final_count":         len(res.Results),
-		"threshold":           chatManage.RerankThreshold,
-		"effective_threshold": res.Diagnostics.EffectiveThreshold,
-		"rerank_top_k":        chatManage.RerankTopK,
-		"outcome":             res.Diagnostics.Outcome,
-		"threshold_degraded":  res.Diagnostics.Outcome == types.RerankOutcomeThresholdDegraded,
-		"passages_preview":    langfuse.SummarizePassagePreviews(candidates, passages, 25),
-		"model_scores":        langfuse.SummarizeRankScores(modelRows, 50),
-		"composite_results":   langfuse.SummarizeSearchResults(res.Scored, 25),
-		"final_results":       langfuse.SummarizeSearchResults(res.Results, 25),
+		"candidate_count":      len(candidates),
+		"model_result_count":   len(modelScores),
+		"composite_count":      len(res.Scored),
+		"final_count":          len(res.Results),
+		"threshold":            chatManage.RerankThreshold,
+		"effective_threshold":  res.Diagnostics.EffectiveThreshold,
+		"rerank_top_k":         chatManage.RerankTopK,
+		"outcome":              res.Diagnostics.Outcome,
+		"threshold_degraded":   res.Diagnostics.Outcome == types.RerankOutcomeThresholdDegraded,
+		"selection_mode":       res.Diagnostics.SelectionMode,
+		"elbow_k":              res.Diagnostics.ElbowK,
+		"dropped_by_elbow":     res.Diagnostics.DroppedByElbow,
+		"dropped_by_threshold": res.Diagnostics.DroppedByThreshold,
+		"passages_preview":     langfuse.SummarizePassagePreviews(candidates, passages, 25),
+		"model_scores":         langfuse.SummarizeRankScores(modelRows, 50),
+		"composite_results":    langfuse.SummarizeSearchResults(res.Scored, 25),
+		"final_results":        langfuse.SummarizeSearchResults(res.Results, 25),
 	}
 	if len(modelScores) > 50 {
 		out["model_scores_truncated"] = len(modelScores) - 50
 	}
+	if res.Diagnostics.SelectionMode == string(reranking.SelectionModeScoreFallback) {
+		delete(out, "model_scores")
+		delete(out, "passages_preview")
+	}
 	return out
+}
+
+// resolveLLMReranker picks the configured LLM rerank model, then the request
+// chat model, then the tenant's default knowledge-QA model. It returns nil, err
+// when none can be loaded; the caller then uses score_fallback.
+func (p *PluginRerank) resolveLLMReranker(
+	ctx context.Context, cm *types.ChatManage,
+) (rerank.Reranker, error) {
+	if p.modelService == nil {
+		return nil, fmt.Errorf("model service unavailable")
+	}
+	modelCtx := cm.ChatModelContext(ctx)
+	ids := make([]string, 0, 2)
+	if cm.RerankLLMModelID != "" {
+		ids = append(ids, cm.RerankLLMModelID)
+	}
+	if cm.ChatModelID != "" && cm.ChatModelID != cm.RerankLLMModelID {
+		ids = append(ids, cm.ChatModelID)
+	}
+	if len(ids) == 0 {
+		models, err := p.modelService.ListModels(modelCtx)
+		if err != nil {
+			return nil, err
+		}
+		if m := types.PickDefaultModel(models, types.ModelTypeKnowledgeQA); m != nil {
+			ids = append(ids, m.ID)
+		}
+	}
+	var lastErr error
+	for _, id := range ids {
+		model, err := p.modelService.GetChatModel(modelCtx, id)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		scorer := reranking.NewLLMListwiseReranker(model, reranking.LLMListwiseOptions{
+			MaxCandidates: cm.RerankLLMMaxCandidates,
+			Timeout:       cm.RerankLLMTimeout,
+			PassageChars:  cm.RerankLLMPassageChars,
+		})
+		if scorer == nil {
+			lastErr = fmt.Errorf("chat model %s is not usable", id)
+			continue
+		}
+		return scorer, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no chat model available")
+	}
+	return nil, lastErr
 }
 
 // skipDisabledGeneratedQuestions applies the live question-generation switch

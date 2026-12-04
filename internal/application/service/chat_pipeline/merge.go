@@ -83,7 +83,7 @@ func (p *PluginMerge) OnEvent(ctx context.Context,
 	mergedChunks = p.populateFAQAnswers(ctx, mergedChunks)
 
 	// Step 7: Expand short contexts
-	mergedChunks = p.expandShortContextWithNeighbors(ctx, mergedChunks)
+	mergedChunks = p.expandShortContextWithNeighbors(ctx, mergedChunks, chatManage.ExpandNeighborsMaxRank)
 
 	// Step 7.5: Re-merge overlapping ranges introduced by expansion
 	mergedChunks = p.groupAndMergeCurrentContent(ctx, mergedChunks)

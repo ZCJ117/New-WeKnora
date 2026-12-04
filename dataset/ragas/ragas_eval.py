@@ -244,7 +244,7 @@ def agent_request_body(agent_id, kb_id, question):
 
 def ask_one(s, session_id, kb_id, question, clean=True, agent_id=None):
     """Call knowledge-chat or agent-chat and parse the SSE answer/references."""
-    answer_parts, contexts = [], []
+    answer_parts, contexts, scores = [], [], []
     url = f"{BASE}/knowledge-chat/{session_id}"
     payload = {"query": question, "knowledge_base_ids": [kb_id]}
     if agent_id:
@@ -267,10 +267,14 @@ def ask_one(s, session_id, kb_id, question, clean=True, agent_id=None):
                 refs = ev.get("knowledge_references") or ev.get("references") or []
                 for ref in refs:
                     contexts.append(ref.get("content", ""))
+                    try:
+                        scores.append(float(ref.get("score") or 0.0))
+                    except (TypeError, ValueError):
+                        scores.append(0.0)
             elif t == "complete":
                 break
     answer = "".join(answer_parts)
-    return (clean_answer_text(answer) if clean else answer), contexts
+    return (clean_answer_text(answer) if clean else answer), contexts, scores
 
 
 def cmd_ask():
@@ -293,9 +297,10 @@ def cmd_ask():
     results = []
     for i, it in enumerate(items, 1):
         q = it["user_input"]
-        answer, contexts = ask_one(s, session_id, kb["id"], q, agent_id=agent_id)
+        answer, contexts, scores = ask_one(s, session_id, kb["id"], q, agent_id=agent_id)
         results.append({"user_input": q, "response": answer,
                         "retrieved_contexts": contexts,
+                        "retrieved_context_scores": scores,
                         "reference": it.get("reference", "")})
         print(f"[{i}/{len(items)}] {q} -> 答案 {len(answer)} 字, 上下文 {len(contexts)} 块")
         with open(results_path(), "w", encoding="utf-8") as f:  # 边跑边存，中断不丢

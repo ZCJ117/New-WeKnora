@@ -59,9 +59,9 @@ func newRerankTestResults() []*searchResultWithMeta {
 	}
 }
 
-// A rerank API failure must degrade to the raw retrieval order rather than
-// dropping the recall set or re-scoring it with a chat model.
-func TestRerankResults_modelErrorKeepsRawResults(t *testing.T) {
+// A rerank API failure must degrade to the deterministic score fallback
+// rather than the raw retrieval order or a chat-model rescoring.
+func TestRerankResults_modelErrorUsesScoreFallback(t *testing.T) {
 	t.Parallel()
 	model := &stubReranker{err: errors.New("upstream 500")}
 	tool := newRerankTestTool(model)
@@ -71,13 +71,8 @@ func TestRerankResults_modelErrorKeepsRawResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rerankResults returned error: %v", err)
 	}
-	if len(out) != len(results) {
-		t.Fatalf("expected raw results to be preserved, got %d", len(out))
-	}
-	for i := range out {
-		if out[i] != results[i] {
-			t.Fatalf("result %d was replaced: %#v", i, out[i])
-		}
+	if len(out) != 2 || out[0].ID != "c1" || out[1].ID != "c2" {
+		t.Fatalf("score fallback = %#v", out)
 	}
 	if model.calls != 1 {
 		t.Fatalf("expected exactly one rerank call, got %d", model.calls)
@@ -112,7 +107,7 @@ func TestRerankResults_keepsCandidatesAboveThreshold(t *testing.T) {
 	}
 }
 
-func TestRerankResults_withoutModelIsPassthrough(t *testing.T) {
+func TestRerankResults_withoutModelUsesDeterministicSelection(t *testing.T) {
 	t.Parallel()
 	tool := newRerankTestTool(nil)
 	results := newRerankTestResults()
@@ -121,8 +116,41 @@ func TestRerankResults_withoutModelIsPassthrough(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rerankResults returned error: %v", err)
 	}
-	if len(out) != len(results) {
-		t.Fatalf("expected passthrough, got %d results", len(out))
+	if len(out) != 2 || out[0].ID != "c1" || out[1].ID != "c2" {
+		t.Fatalf("deterministic selection = %#v", out)
+	}
+}
+
+func TestRerankResults_withoutModelDropsRelativeTail(t *testing.T) {
+	t.Parallel()
+	tool := newRerankTestTool(nil)
+	results := []*searchResultWithMeta{
+		{SearchResult: &types.SearchResult{ID: "c1", Content: "alpha", Score: 0.9}},
+		{SearchResult: &types.SearchResult{ID: "c2", Content: "beta", Score: 0.8}},
+		{SearchResult: &types.SearchResult{ID: "c3", Content: "gamma", Score: 0.7}},
+		{SearchResult: &types.SearchResult{ID: "c4", Content: "delta", Score: 0.2}},
+		{SearchResult: &types.SearchResult{ID: "c5", Content: "epsilon", Score: 0.1}},
+		{SearchResult: &types.SearchResult{ID: "c6", Content: "zeta", Score: 0.05}},
+	}
+	out, err := tool.rerankResults(context.Background(), "query", results, false)
+	if err != nil {
+		t.Fatalf("rerankResults returned error: %v", err)
+	}
+	if len(out) != 4 {
+		t.Fatalf("kept %d results, want 4 (MinKeep)", len(out))
+	}
+}
+
+func TestRerankResults_keywordModeWithoutModelIsPassthrough(t *testing.T) {
+	t.Parallel()
+	tool := newRerankTestTool(nil)
+	results := newRerankTestResults()
+	out, err := tool.rerankResults(context.Background(), "ERR_4012", results, true)
+	if err != nil {
+		t.Fatalf("rerankResults returned error: %v", err)
+	}
+	if len(out) != len(results) || out[0] != results[0] {
+		t.Fatalf("keyword passthrough changed results: %#v", out)
 	}
 }
 
@@ -205,6 +233,88 @@ func TestExecuteReportsSearchFailure(t *testing.T) {
 	if res.Success || !strings.Contains(res.Error, "vector store unavailable") ||
 		!strings.Contains(res.Error, "not evidence") {
 		t.Fatalf("failure not reported: %+v", res)
+	}
+}
+
+// Without a model the agent search still runs the deterministic selection:
+// the relevance tail is cut and graph hits survive.
+func TestExecuteWithoutModelUsesDeterministicSelection(t *testing.T) {
+	t.Parallel()
+	svc := &stubKnowledgeBaseService{
+		results: []*types.SearchResult{
+			{ID: "c1", Content: "alpha", KnowledgeID: "d1", KnowledgeBaseID: "kb-1", Score: 0.9},
+			{ID: "c2", Content: "beta", KnowledgeID: "d2", KnowledgeBaseID: "kb-1", Score: 0.8},
+			{ID: "c3", Content: "gamma", KnowledgeID: "d3", KnowledgeBaseID: "kb-1", Score: 0.7},
+			{ID: "c4", Content: "delta", KnowledgeID: "d4", KnowledgeBaseID: "kb-1", Score: 0.6},
+			{ID: "c5", Content: "epsilon", KnowledgeID: "d5", KnowledgeBaseID: "kb-1", Score: 0.2},
+			{ID: "c6", Content: "zeta", KnowledgeID: "d6", KnowledgeBaseID: "kb-1", Score: 0.1},
+			{ID: "g1", Content: "graph link", KnowledgeID: "d7", KnowledgeBaseID: "kb-1", Score: 0.1,
+				MatchType: types.MatchTypeGraph},
+		},
+	}
+	tool := NewSearchKnowledgeTool(
+		svc, nil, nil,
+		types.SearchTargets{{
+			Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "kb-1", TenantID: 1,
+		}},
+		nil,
+		&config.Config{Conversation: &config.ConversationConfig{RerankThreshold: 0.3}},
+	)
+	res, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"query":"Why does Echo use open-weight models to cut cost?","limit":30}`,
+	))
+	if err != nil || res == nil || !res.Success {
+		t.Fatalf("Execute: res=%+v err=%v", res, err)
+	}
+	ids := map[string]bool{}
+	for _, r := range res.Data["results"].([]map[string]interface{}) {
+		ids[r["chunk_id"].(string)] = true
+	}
+	if !ids["c1"] || !ids["g1"] {
+		t.Fatalf("best hit or graph hit dropped: %v", ids)
+	}
+	if ids["c5"] || ids["c6"] {
+		t.Fatalf("relative tail was not cut: %v", ids)
+	}
+	if got, _ := res.Data["rerank_rejected"].(int); got != 0 {
+		t.Fatalf("rerank_rejected = %d, want 0", got)
+	}
+}
+
+// In keyword mode without a model the hits are not filtered or truncated.
+func TestExecuteKeywordWithoutModelIsPassthrough(t *testing.T) {
+	t.Parallel()
+	svc := &stubKnowledgeBaseService{
+		results: []*types.SearchResult{
+			{ID: "c1", Content: "ERR_4012 alpha", KnowledgeID: "d1", KnowledgeBaseID: "kb-1", Score: 0.9},
+			{ID: "c2", Content: "beta", KnowledgeID: "d2", KnowledgeBaseID: "kb-1", Score: 0.8},
+			{ID: "c3", Content: "gamma", KnowledgeID: "d3", KnowledgeBaseID: "kb-1", Score: 0.7},
+			{ID: "c4", Content: "ERR_4012 delta", KnowledgeID: "d4", KnowledgeBaseID: "kb-1", Score: 0.1},
+			{ID: "c5", Content: "epsilon", KnowledgeID: "d5", KnowledgeBaseID: "kb-1", Score: 0.05},
+		},
+	}
+	tool := NewSearchKnowledgeTool(
+		svc, nil, nil,
+		types.SearchTargets{{
+			Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "kb-1", TenantID: 1,
+		}},
+		nil,
+		&config.Config{Conversation: &config.ConversationConfig{RerankThreshold: 0.3}},
+	)
+	res, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"query":"ERR_4012","mode":"keyword","limit":30}`,
+	))
+	if err != nil || res == nil || !res.Success {
+		t.Fatalf("Execute: res=%+v err=%v", res, err)
+	}
+	ids := map[string]bool{}
+	for _, r := range res.Data["results"].([]map[string]interface{}) {
+		ids[r["chunk_id"].(string)] = true
+	}
+	for _, want := range []string{"c1", "c2", "c3", "c4", "c5"} {
+		if !ids[want] {
+			t.Fatalf("keyword passthrough dropped %s: %v", want, ids)
+		}
 	}
 }
 

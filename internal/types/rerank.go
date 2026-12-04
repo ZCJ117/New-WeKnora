@@ -73,6 +73,13 @@ const (
 	RerankOutcomeDisabled RerankOutcome = "disabled"
 	// RerankOutcomeNoCandidates means retrieval returned nothing to rerank.
 	RerankOutcomeNoCandidates RerankOutcome = "no_candidates"
+	// RerankOutcomeScoreFallback means no rerank model scored the candidates;
+	// the selector ranked them with retrieval evidence (VectorScore / relative
+	// RRF score) and still applied elbow + MMR.
+	RerankOutcomeScoreFallback RerankOutcome = "score_fallback"
+	// RerankOutcomeLLMFallback means a chat model produced listwise relevance
+	// scores because no cross-encoder was available.
+	RerankOutcomeLLMFallback RerankOutcome = "llm_fallback"
 )
 
 // Rerank model ID sources reported in RerankDiagnostics.ModelSource.
@@ -106,6 +113,29 @@ type RerankDiagnostics struct {
 	ImagesKept   int `json:"images_kept,omitempty"`
 	// Error carries the reason for model_error / model_unavailable.
 	Error string `json:"error,omitempty"`
+
+	// SelectionMode is cross_encoder / llm_fallback / score_fallback / disabled.
+	SelectionMode string `json:"selection_mode,omitempty"`
+	// ElbowK is the number of rows kept after the score-cliff cut.
+	ElbowK int `json:"elbow_k,omitempty"`
+	// ElbowFloor is the coefficient applied to the top score.
+	ElbowFloor float64 `json:"elbow_floor,omitempty"`
+	// RelativeFloor is the fallback threshold used only by score_fallback.
+	RelativeFloor float64 `json:"relative_floor,omitempty"`
+	// MinKeep is the effective minimum number of rows kept before MMR.
+	MinKeep int `json:"min_keep,omitempty"`
+	// AlwaysKeepTop is the effective number of retrieval-top rows protected
+	// from an LLM judge's rejection.
+	AlwaysKeepTop int `json:"always_keep_top,omitempty"`
+	// DroppedByElbow and DroppedByThreshold explain the cut for attribution.
+	DroppedByElbow     int `json:"dropped_by_elbow,omitempty"`
+	DroppedByThreshold int `json:"dropped_by_threshold,omitempty"`
+	// LLMModelID / LLMCandidateCount / LLMLatencyMS / LLMError describe the
+	// optional listwise fallback.
+	LLMModelID        string `json:"llm_model_id,omitempty"`
+	LLMCandidateCount int    `json:"llm_candidate_count,omitempty"`
+	LLMLatencyMS      int64  `json:"llm_latency_ms,omitempty"`
+	LLMError          string `json:"llm_error,omitempty"`
 }
 
 // RetrievalMeta is the diagnostic envelope returned beside retrieval API

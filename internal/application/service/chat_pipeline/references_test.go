@@ -216,6 +216,7 @@ func TestRerankTruncationReachesModelMessages(t *testing.T) {
 	manage := &types.ChatManage{
 		PipelineRequest: types.PipelineRequest{
 			Query:           "how many certificates do we hold",
+			EnableRerank:    true,
 			RerankModelID:   "rr-1",
 			RerankTopK:      2,
 			RerankThreshold: 0.3,

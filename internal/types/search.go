@@ -403,6 +403,9 @@ const (
 	// KeptByImageVector: a pictorial image hit a text reranker rejected and
 	// its vector still vouched for.
 	KeptByImageVector = "image_vector"
+	// KeptByAlwaysKeepTop: an LLM reranker rejected a passage that retrieval
+	// ranked near the top; the selector kept it anyway.
+	KeptByAlwaysKeepTop = "always_keep_top"
 	// MetadataImageVectorMatch marks a result that stands in for an
 	// image_vector hit de-duplication dropped as a copy of it, so the image
 	// still reaches a model that can see it.
