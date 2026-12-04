@@ -182,14 +182,28 @@ func (t *ReadDocumentTool) Execute(ctx context.Context, args json.RawMessage) (*
 
 	// A query always searches the owning document, even when id named a
 	// chunk: silently returning the single chunk would read as "no match".
+	var (
+		result *types.ToolResult
+		kind   string
+	)
 	switch {
 	case len(matchers) > 0:
-		return t.readByQuery(ctx, knowledge, query, matchers, offset)
+		kind = "read_query"
+		result, err = t.readByQuery(ctx, knowledge, query, matchers, offset)
 	case chunk != nil:
-		return t.readAroundChunk(ctx, knowledge, chunk, contextChunks)
+		kind = "read_neighbor"
+		result, err = t.readAroundChunk(ctx, knowledge, chunk, contextChunks)
 	default:
-		return t.readPage(ctx, knowledge, offset, limit)
+		kind = "read_page"
+		result, err = t.readPage(ctx, knowledge, offset, limit)
 	}
+	if result != nil {
+		if result.Data == nil {
+			result.Data = map[string]interface{}{}
+		}
+		result.Data["retrieval_meta"] = readRetrievalMeta(kind, knowledge, query, result)
+	}
+	return result, err
 }
 
 // resolveTarget accepts either a document id or a chunk id. Documents are
@@ -570,6 +584,24 @@ func documentInfo(knowledge *types.Knowledge, total int64) map[string]interface{
 		}
 	}
 	return info
+}
+
+func readRetrievalMeta(
+	kind string, knowledge *types.Knowledge, query string, result *types.ToolResult,
+) types.DeepRetrievalMeta {
+	ids, _ := result.Data["chunk_ids"].([]string)
+	count := len(ids)
+	if matched, ok := result.Data["match_count"].(int); ok {
+		count = matched
+	}
+	return types.DeepRetrievalMeta{
+		Kind:        kind,
+		Query:       query,
+		DocID:       knowledge.ID,
+		ResultCount: count,
+		ChunkIDs:    ids,
+		Failed:      !result.Success,
+	}
 }
 
 func (t *ReadDocumentTool) buildData(

@@ -163,6 +163,7 @@ func (t *ListDocumentsTool) Execute(ctx context.Context, args json.RawMessage) (
 		"page":              page,
 		"page_size":         pageSize,
 	}
+	data["retrieval_meta"] = listRetrievalMeta(keyword, len(documents))
 	if keyword != "" {
 		data["keyword"] = keyword
 	}
@@ -287,4 +288,8 @@ func knowledgeMatchesKeyword(k *types.Knowledge, keyword string) bool {
 	needle := strings.ToLower(keyword)
 	return strings.Contains(strings.ToLower(k.Title), needle) ||
 		strings.Contains(strings.ToLower(k.FileName), needle)
+}
+
+func listRetrievalMeta(keyword string, count int) types.DeepRetrievalMeta {
+	return types.DeepRetrievalMeta{Kind: "list", Query: keyword, ResultCount: count}
 }

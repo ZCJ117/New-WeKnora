@@ -1075,6 +1075,7 @@ func (t *SearchKnowledgeTool) formatOutput(
 		"display_type":       "search_results",
 	}
 	if len(results) == 0 {
+		data["retrieval_meta"] = searchRetrievalMeta(query, mode, results)
 		return &types.ToolResult{
 			Success: true,
 			Output: fmt.Sprintf("No matching chunks for %q (mode=%s) in %d knowledge base(s).",
@@ -1190,7 +1191,39 @@ func (t *SearchKnowledgeTool) formatOutput(
 	data["results"] = formattedResults
 	data["count"] = len(formattedResults)
 	data["kb_counts"] = kbCounts
+	data["retrieval_meta"] = searchRetrievalMeta(query, mode, results)
 	return &types.ToolResult{Success: true, Output: ob.String(), Data: data}
+}
+
+func searchRetrievalMeta(query, mode string, results []*searchResultWithMeta) types.DeepRetrievalMeta {
+	return types.DeepRetrievalMeta{
+		Kind:        "search",
+		Query:       query,
+		Mode:        mode,
+		ResultCount: len(results),
+		TopScore:    topSearchScore(results),
+		ChunkIDs:    searchChunkIDs(results),
+	}
+}
+
+func topSearchScore(results []*searchResultWithMeta) float64 {
+	best := 0.0
+	for _, result := range results {
+		if result != nil && result.Score > best {
+			best = result.Score
+		}
+	}
+	return best
+}
+
+func searchChunkIDs(results []*searchResultWithMeta) []string {
+	ids := make([]string, 0, len(results))
+	for _, result := range results {
+		if result != nil && result.ID != "" {
+			ids = append(ids, result.ID)
+		}
+	}
+	return ids
 }
 
 // getEnrichedPassage merges the raw chunk content with image captions / OCR
