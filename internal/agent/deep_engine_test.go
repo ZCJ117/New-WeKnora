@@ -76,6 +76,67 @@ func TestDeepGateDegradesAfterOneRetry(t *testing.T) {
 	require.True(t, engine.deepDegraded)
 }
 
+// A held Deep draft is not streamed, so a completion-cap ending must not
+// publish it before the citation gate has seen it. The truncation path keeps
+// its no-retry rule, but a rejected draft becomes the no-citation template
+// instead of the final answer.
+func TestDeepLengthTruncatedHeldDraftIsGatedBeforePublishing(t *testing.T) {
+	engine := newDeepTestEngine(t)
+	engine.deepHoldAnswer = true
+	recorder := &truncationRecorder{}
+	recorder.attach(engine.eventBus)
+
+	verdict := engine.analyzeResponse(
+		context.Background(),
+		&types.ChatResponse{Content: "unsupported truncated draft", FinishReason: "length"},
+		types.AgentStep{Iteration: 0}, 0, "session", time.Now(),
+	)
+
+	require.True(t, verdict.isDone)
+	require.True(t, verdict.truncated)
+	require.Equal(t, engine.deep.TemplateDegrade(), verdict.finalAnswer)
+	require.NotContains(t, verdict.finalAnswer, "unsupported truncated draft")
+	require.True(t, engine.retrievalHalted)
+	require.True(t, engine.deepDegraded)
+	require.False(t, engine.deepHoldAnswer)
+
+	emitted := recorder.snapshot()
+	require.Len(t, emitted, 1, "the template is emitted once; Done belongs to the caller")
+	require.Equal(t, engine.deep.TemplateDegrade(), emitted[0].Content)
+	require.True(t, emitted[0].Truncated)
+}
+
+// When the held truncated draft does cite current-turn evidence, the same
+// terminal check must let it through unchanged: the cap affects delivery, not
+// the evidence gate.
+func TestDeepLengthTruncatedHeldDraftAllowedWithEvidence(t *testing.T) {
+	engine := newDeepTestEngine(t)
+	handle := engine.modelContext.RegisterChunk(modelcontext.ChunkReference{ChunkID: "chunk-real"})
+	engine.deep.AfterRound(types.AgentStep{ToolCalls: []types.ToolCall{{
+		Name: "search_knowledge",
+		Result: &types.ToolResult{Success: true, Data: map[string]interface{}{
+			"retrieval_meta": types.DeepRetrievalMeta{
+				Kind: "search", Query: "q", ResultCount: 1, TopScore: 0.9,
+				ChunkIDs: []string{"chunk-real"},
+			},
+		}},
+	}}})
+	engine.deepHoldAnswer = true
+	draft := `answer <ref id="` + handle + `"/>`
+	verdict := engine.analyzeResponse(
+		context.Background(),
+		&types.ChatResponse{Content: draft, FinishReason: "length"},
+		types.AgentStep{Iteration: 0}, 0, "session", time.Now(),
+	)
+
+	require.True(t, verdict.isDone)
+	require.True(t, verdict.truncated)
+	require.Equal(t, draft, verdict.finalAnswer)
+	require.False(t, engine.deepHoldAnswer)
+	require.False(t, engine.deepDegraded)
+	require.False(t, engine.retrievalHalted)
+}
+
 func TestRestoreDeepRetrievalKeepsEvidenceCitable(t *testing.T) {
 	engine := newDeepTestEngine(t)
 	engine.restoreDeepRetrieval(&RunSnapshot{

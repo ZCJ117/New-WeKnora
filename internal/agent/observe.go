@@ -580,6 +580,33 @@ func (e *AgentEngine) analyzeResponse(
 			"finish_reason": response.FinishReason,
 		})
 
+		// A held Deep draft has never reached the client. Length truncation
+		// keeps priority over the gate's retry loop (we do not loop here), but
+		// it must not release an unverified draft as the final answer. Check
+		// it once: allow it through, or replace it with the no-citation
+		// template when the gate would have asked for more evidence.
+		answer := response.Content
+		if e.deepHoldAnswer && e.deep != nil {
+			switch e.deepGate(answer) {
+			case deepretrieval.GateAllow:
+				e.deepHoldAnswer = false
+			default:
+				e.deepHoldAnswer = false
+				e.retrievalHalted = true
+				e.deepDegraded = true
+				e.deep.MarkDegraded()
+				answer = e.deep.TemplateDegrade()
+				// The rejected draft was never shown and must not resurface
+				// from the round transcript.
+				step.Thought = ""
+				// A live stream cannot be rewritten; if one exists despite the
+				// hold, emit the template on a fresh answer event instead of
+				// closing a stream that still carries the draft.
+				response.AnswerStreamed = false
+				response.AnswerEventID = ""
+			}
+		}
+
 		// Same two delivery paths as Case 1: reuse the live stream when the
 		// text already went out, otherwise emit it once here. Done is left to
 		// the caller so a loop-end steer inject can still continue the turn.
@@ -594,7 +621,7 @@ func (e *AgentEngine) analyzeResponse(
 				Type:      event.EventAgentFinalAnswer,
 				SessionID: sessionID,
 				Data: event.AgentFinalAnswerData{
-					Content:   response.Content,
+					Content:   answer,
 					Done:      false,
 					Truncated: true,
 				},
@@ -604,7 +631,7 @@ func (e *AgentEngine) analyzeResponse(
 		step.Truncated = true
 		return responseVerdict{
 			isDone:      true,
-			finalAnswer: response.Content,
+			finalAnswer: answer,
 			truncated:   true,
 			step:        step,
 			answerID:    answerID,
