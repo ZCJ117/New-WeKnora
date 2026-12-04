@@ -714,6 +714,7 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 			profileWasEnabled = kb.ProfileConfig.IsEnabled()
 			kb.ProfileConfig = config.ProfileConfig
 		}
+		mergeQualityConfig(kb, config)
 		if config.ExtractConfig != nil {
 			kb.ExtractConfig = config.ExtractConfig
 			changedFields = append(changedFields, "extract_config")
@@ -1742,6 +1743,15 @@ func (s *knowledgeBaseService) buildDuplicateKnowledgeBaseName(
 			return candidate
 		}
 	}
+}
+
+// mergeQualityConfig applies a non-nil quality config from an update request.
+// A nil incoming config leaves the stored one untouched.
+func mergeQualityConfig(kb *types.KnowledgeBase, cfg *types.KnowledgeBaseConfig) {
+	if cfg == nil || cfg.QualityConfig == nil {
+		return
+	}
+	kb.QualityConfig = cfg.QualityConfig
 }
 
 func cloneKnowledgeBaseConfiguration(sourceKB *types.KnowledgeBase) (*types.KnowledgeBase, error) {
