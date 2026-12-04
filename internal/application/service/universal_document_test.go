@@ -578,6 +578,37 @@ func TestListBatchDocuments_FileAndFolderBatches(t *testing.T) {
 	assert.Equal(t, "y.md", folderDocs[1].RelativePath)
 }
 
+// Legacy documents (uploaded before uploader tracking) have no uploader_id of
+// their own; the batch creator uploaded every file in the batch, so the panel
+// must still attribute them per file instead of rendering an empty uploader.
+func TestListBatchDocuments_LegacyDocsInheritBatchCreatorUploader(t *testing.T) {
+	svc, db, _ := newUniversalDocServiceForTest(t)
+	ctx := context.Background()
+	ukb, err := svc.ensureUniversalDocsKB(ctx, 7)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.repo.CreateBatch(ctx, &types.UniversalDocBatch{
+		ID: "legacy", TenantID: 7, BatchKind: types.UniversalDocBatchKindFolder,
+		DisplayName: "docs", FolderPath: "legacy", CreatorID: "creator-1",
+	}))
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "old", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "a.md",
+		FolderPath: "legacy", ParseStatus: "completed",
+	}).Error)
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "new", TenantID: 7, KnowledgeBaseID: ukb.ID, FileName: "b.md",
+		FolderPath: "legacy", ParseStatus: "completed", UploaderID: "user-2",
+	}).Error)
+
+	docs, err := svc.ListBatchDocuments(ctx, types.Caller{TenantID: 7}, "legacy")
+	require.NoError(t, err)
+	require.Len(t, docs, 2)
+	assert.Equal(t, "old", docs[0].ID)
+	assert.Equal(t, "creator-1", docs[0].UploaderID)
+	assert.Equal(t, "new", docs[1].ID)
+	assert.Equal(t, "user-2", docs[1].UploaderID, "a recorded uploader always wins")
+}
+
 func TestListBatches_IncludesBatchSharedThroughAccessibleKB(t *testing.T) {
 	svc, db, _ := newUniversalDocServiceForTest(t)
 	ctx := context.Background()

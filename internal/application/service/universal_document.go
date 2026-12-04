@@ -819,6 +819,14 @@ func (s *universalDocService) listBatchDocuments(
 				relativePath = path.Join(rel, k.FileName)
 			}
 		}
+		// Documents uploaded before per-file attribution existed have no
+		// uploader_id. A batch is produced by one upload operation, so its
+		// creator is the uploader of every file in it; without this fallback
+		// legacy universal files would show no uploader at all.
+		uploaderID := k.UploaderID
+		if uploaderID == "" {
+			uploaderID = batch.CreatorID
+		}
 		views = append(views, &types.UniversalDocDocumentView{
 			ID:              k.ID,
 			KnowledgeBaseID: k.KnowledgeBaseID,
@@ -829,7 +837,7 @@ func (s *universalDocService) listBatchDocuments(
 			ParseStatus:     k.ParseStatus,
 			EnableStatus:    k.EnableStatus,
 			RelativePath:    relativePath,
-			UploaderID:      k.UploaderID,
+			UploaderID:      uploaderID,
 			CreatedAt:       k.CreatedAt,
 			UpdatedAt:       k.UpdatedAt,
 		})
