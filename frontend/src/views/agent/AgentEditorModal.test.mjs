@@ -145,7 +145,7 @@ test('skills and sandbox share one editor section', () => {
   const capabilityGroup = source.match(/pickItems\(\['multimodal', 'tools', 'mcp', 'skills'\]\)/)
   assert.ok(capabilityGroup, 'expected the capability group to list skills without a separate sandbox tab')
 
-  assert.match(source, /v-show="currentSection === 'skills' && isAgentMode"/)
+  assert.match(source, /v-show="currentSection === 'skills' && isSmartReasoningMode"/)
   assert.doesNotMatch(source, /currentSection === 'sandbox' && isAgentMode/)
   assert.match(source, /sandbox: 'skills'/)
   assert.match(source, /formData\.config\.sandbox_config_id/)
@@ -208,8 +208,9 @@ test('retrieval strategy settings are hidden in agent mode, where search_knowled
   // per-agent thresholds in agent mode let users tune values with no effect.
   assert.match(source, /v-show="currentSection === 'retrieval' && hasKnowledgeBase && !isAgentMode"/)
   assert.match(source, /if \(hasKnowledgeBase\.value && !isAgentMode\.value\) \{\s*items\.push\(\{ key: 'retrieval'/)
-  const modeWatch = source.match(/watch\(isAgentMode, \(isAgent\) => \{([\s\S]*?)^\}\);/m)?.[1] ?? ''
+  const modeWatch = source.match(/watch\(\[isAgentMode, isSmartReasoningMode\], \(\[isAgent, isSmart\]\) => \{([\s\S]*?)^\}\);/m)?.[1] ?? ''
   assert.match(modeWatch, /isAgent && \([^)]*currentSection\.value === 'retrieval'/)
+  assert.match(modeWatch, /!isSmart && \([^)]*currentSection\.value === 'skills'/)
 })
 
 async function mcpFixture(t, config) {

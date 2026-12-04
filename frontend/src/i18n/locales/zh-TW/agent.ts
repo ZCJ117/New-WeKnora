@@ -1860,6 +1860,7 @@ export default {
       descriptionPlaceholder: '請輸入智慧代理描述',
       normalDesc: '快速回應，直接回答問題',
       agentDesc: '多步思考，深度分析複雜問題',
+      deepDesc: '強制多輪補檢，先核對證據再回答',
       model: '模型',
       modelPlaceholder: '請選擇模型',
       systemPrompt: '系統提示語',
@@ -2035,6 +2036,7 @@ export default {
     },
     type: {
       normal: '快速問答',
+      deep: '深度檢索',
       agent: '智慧推論'
     },
     capabilities: {

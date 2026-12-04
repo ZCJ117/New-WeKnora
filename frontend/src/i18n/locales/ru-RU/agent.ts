@@ -1860,6 +1860,7 @@ export default {
       descriptionPlaceholder: 'Enter agent description',
       normalDesc: 'Quick response, direct answers',
       agentDesc: 'Multi-step thinking, deep analysis for complex questions',
+      deepDesc: 'Enforced multi-round retrieval with evidence checks before the answer',
       model: 'Model',
       modelPlaceholder: 'Select Model',
       systemPrompt: 'System Prompt',
@@ -2035,6 +2036,7 @@ export default {
     },
     type: {
       normal: 'Quick Answer',
+      deep: 'Deep Retrieval',
       agent: 'Smart Reasoning'
     },
     capabilities: {

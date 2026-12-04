@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import * as vue from 'vue'
+import * as agentReadiness from '../../utils/agent-readiness.ts'
 import * as sorting from '../../utils/resourceSorting.ts'
 import { change, fixture, flush } from '../../test-utils/vueFixture.ts'
 
@@ -32,7 +33,7 @@ function setup(t: TestContext, initialScope = 'all') {
     '@/stores/assistant': { useAssistantStore: () => ({ pageAccess: true }) },
     '@/api/agent': {}, '@/api/chat/index': {}, '@/api/organization': { listOrganizationSharedAgents },
     '@/config/contextualGuides': { markContextualGuideDone() {} }, '@/config/settingsRoute': {},
-    '@/utils/resourceListSearch': {}, '@/utils/card-list-badge': {}, '@/utils/resourceSorting': sorting,
+    '@/utils/resourceListSearch': {}, '@/utils/card-list-badge': {}, '@/utils/agent-readiness': agentReadiness, '@/utils/resourceSorting': sorting,
   })
   return { ...f, ...page, fetchAgentsForList, listOrganizationSharedAgents }
 }

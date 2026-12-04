@@ -44,6 +44,7 @@ for (const mode of ['normal', 'embedded', 'after', 'inject']) {
       selectedAgent: { value: { config: {} } },
       settingsStore: {}, chatResources: { isLoaded: () => true },
       collectAgentNotReadyReasons: () => ({ keys: [], labels: [] }),
+      isAgentModeConfig: () => false,
       attachmentUploadRef: { value: null },
       emit: (name, _query, model) => {
         effects.push([name])
