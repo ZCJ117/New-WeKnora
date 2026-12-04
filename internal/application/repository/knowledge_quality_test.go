@@ -102,6 +102,8 @@ func TestQualityRepoUpsertSnapshotThenReport(t *testing.T) {
 	assert.Equal(t, types.QualityStatusFail, got.Status)
 	assert.Equal(t, 1, got.ErrorCount)
 	require.Len(t, got.Issues, 1)
+	require.NotNil(t, got.Snapshot)
+	assert.Equal(t, 1, got.Snapshot.HeadingCount)
 
 	var qs string
 	require.NoError(t, db.Raw(`SELECT quality_status FROM knowledges WHERE id = ?`, kid).Scan(&qs).Error)
