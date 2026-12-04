@@ -84,7 +84,7 @@ func TestEveryAsynqTaskTypeHasADeclaredQueue(t *testing.T) {
 		TypeIndexDelete, TypeKBDelete, TypeKnowledgeListDelete,
 		TypeKnowledgeListReparse, TypeKnowledgeMove, TypeDataTableSummary,
 		TypeImageMultimodal, TypeKnowledgePostProcess, TypeKnowledgeAutoTag, TypeKnowledgeBaseProfile,
-		TypeManualProcess,
+		TypeManualProcess, TypeKnowledgeQuality,
 		TypeDataSourceSync, TypeWikiIngest, TypeWikiFinalize, TypeTemporaryDocumentProcess,
 	}
 	for _, taskType := range taskTypes {
@@ -104,6 +104,19 @@ func TestKnowledgeAutoTagUsesEnrichmentPool(t *testing.T) {
 	}
 	if QueueWeightsForPool(WorkerPoolEnrichment)[queue] <= 0 {
 		t.Fatalf("automatic tagging queue must be consumed by the enrichment pool")
+	}
+}
+
+func TestKnowledgeQualityUsesEnrichmentPool(t *testing.T) {
+	queue, ok := QueueForTaskType(TypeKnowledgeQuality)
+	if !ok || queue != QueueSummary {
+		t.Fatalf("quality evaluation must use %q, got %q", QueueSummary, queue)
+	}
+	if QueueWeightsForPool(WorkerPoolPostProcess)[queue] != 0 {
+		t.Fatalf("quality evaluation must not consume post-process orchestration capacity")
+	}
+	if QueueWeightsForPool(WorkerPoolEnrichment)[queue] <= 0 {
+		t.Fatalf("quality evaluation queue must be consumed by the enrichment pool")
 	}
 }
 
