@@ -53,6 +53,7 @@ import KbUploadSourceDropdown from './components/KbUploadSourceDropdown.vue';
 import KbFolderTree from './components/KbFolderTree.vue';
 import BatchTagDialog from './components/BatchTagDialog.vue';
 import QualityReportDrawer from './components/QualityReportDrawer.vue';
+import QualityOverviewDrawer from './components/QualityOverviewDrawer.vue';
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@/stores/uploadConfirm';
 import { useUploadTasksStore } from '@/stores/uploadTasks';
@@ -2449,6 +2450,10 @@ function openLifecycleDialog(item: KnowledgeCard) {
   lifecycleDialogVisible.value = true;
 }
 
+// KB-level quality governance drawer (pass rate, distribution, top issues,
+// fail-doc remediation list, gate mode, full-KB recheck).
+const qualityOverviewVisible = ref(false);
+
 // Quality report drawer state. Task 15 mounts the real drawer and reuses these.
 const qualityDrawerVisible = ref(false);
 const qualityKnowledgeId = ref('');
@@ -2596,6 +2601,11 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
             <div class="kb-title-actions">
               <KBInfoPopover v-if="kbInfo && !authStore.isLiteMode" :kb-info="kbInfo"
                 :supported-file-types="[...supportedFileTypes]" />
+              <t-tooltip v-if="canManage" :content="$t('knowledgeBase.quality.overview')" placement="top">
+                <button type="button" class="kb-settings-button" :aria-label="$t('knowledgeBase.quality.overview')" :disabled="!kbId" @click="qualityOverviewVisible = true">
+                  <t-icon name="check-circle" size="16px" />
+                </button>
+              </t-tooltip>
               <t-tooltip v-if="canManage" :content="$t('knowledgeBase.settings')" placement="top">
                 <button type="button" class="kb-settings-button" :aria-label="$t('knowledgeBase.settings')" :disabled="!kbId" @click="handleOpenKBSettings">
                   <t-icon name="setting" size="16px" />
@@ -2944,6 +2954,14 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     :pre-selected-tag-ids="batchTagPreSelectedIds"
     :confirm-loading="batchTagging"
     @update:visible="batchTagDialogVisible = $event" @confirm="onBatchTagConfirm" />
+
+  <!-- 知识库质量治理抽屉（通过率 / 状态分布 / 待整改 / 门禁 / 全库重检） -->
+  <QualityOverviewDrawer
+    :visible="qualityOverviewVisible"
+    :kb-id="kbId"
+    :can-manage="canManage"
+    @update:visible="qualityOverviewVisible = $event"
+  />
 
   <!-- 文档质量报告抽屉（重检按钮按 Editor+ 权限显示） -->
   <QualityReportDrawer

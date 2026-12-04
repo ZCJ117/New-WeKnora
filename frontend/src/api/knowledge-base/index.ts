@@ -409,6 +409,10 @@ export function updateKnowledgeBase(id: string, data: {
     };
     auto_tag_config?: { enabled: boolean; model_id?: string; max_tags?: number; skip_if_tagged?: boolean };
     profile_config?: KnowledgeBaseProfileConfig;
+    // Replaces the whole document-quality config when present (Task 12 ruling:
+    // non-nil quality_config is applied wholesale, so callers must send every
+    // field — see resolveQualityConfig below).
+    quality_config?: KnowledgeQualityConfigView;
     indexing_strategy?: {
       vector_enabled: boolean;
       keyword_enabled: boolean;
@@ -607,6 +611,24 @@ export interface KnowledgeQualityConfigView {
   gate_mode: 'advisory' | 'enforce';
   required_metadata: string[];
   required_sections: Record<string, string[]>;
+}
+
+/**
+ * Resolve a possibly-null/partial `quality_config` (the backend uses
+ * `omitempty`/nil=inherit) into concrete values so forms never crash on a
+ * missing config. Mirrors the backend default: enabled, advisory mode, empty
+ * override lists (empty metadata/sections mean "use the built-in defaults").
+ */
+export function resolveQualityConfig(
+  raw?: Partial<KnowledgeQualityConfigView> | null,
+): KnowledgeQualityConfigView {
+  const r = raw ?? {};
+  return {
+    enabled: r.enabled ?? true,
+    gate_mode: r.gate_mode === 'enforce' ? 'enforce' : 'advisory',
+    required_metadata: Array.isArray(r.required_metadata) ? [...r.required_metadata] : [],
+    required_sections: r.required_sections ? { ...r.required_sections } : {},
+  };
 }
 
 export interface ListKnowledgeFilesParams {

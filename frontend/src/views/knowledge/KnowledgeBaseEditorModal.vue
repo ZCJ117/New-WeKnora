@@ -566,6 +566,39 @@
         />
       </div>
 
+      <!-- 质量治理 -->
+      <div v-if="!isFAQ && formData" v-show="currentSection === 'quality'" class="section">
+        <div class="section-content">
+          <div class="section-header">
+            <h3 class="section-title">{{ t('knowledgeBase.quality.settings') }}</h3>
+          </div>
+          <div class="section-body">
+            <div class="form-item">
+              <label class="form-label">{{ t('knowledgeBase.quality.enable') }}</label>
+              <t-switch v-model="formData.qualityConfig.enabled" />
+            </div>
+            <div class="form-item">
+              <label class="form-label">{{ t('knowledgeBase.quality.gateMode') }}</label>
+              <t-radio-group v-model="formData.qualityConfig.gateMode">
+                <t-radio value="advisory">{{ t('knowledgeBase.quality.gateAdvisory') }}</t-radio>
+                <t-radio value="enforce">{{ t('knowledgeBase.quality.gateEnforce') }}</t-radio>
+              </t-radio-group>
+            </div>
+            <div class="form-item">
+              <label class="form-label">{{ t('knowledgeBase.quality.requiredMetadata') }}</label>
+              <t-tag-input v-model="formData.qualityConfig.requiredMetadata" />
+              <p class="form-tip">{{ t('knowledgeBase.quality.requiredMetadataTip') }}</p>
+            </div>
+            <div class="form-item">
+              <label class="form-label">{{ t('knowledgeBase.quality.requiredSections') }}</label>
+              <t-textarea v-model="formData.qualityConfig.requiredSectionsJson" :autosize="{ minRows: 4 }"
+                :placeholder="qualitySectionsPlaceholder" />
+              <p class="form-tip">{{ t('knowledgeBase.quality.requiredSectionsTip') }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- 数据源管理（仅编辑模式） -->
       <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'datasource'" class="section">
         <DataSourceSettings :kb-id="activeKbId" @count="dsCount = $event" />
@@ -631,6 +664,7 @@ import {
   generateKnowledgeBaseProfile,
   mergeImageActions,
   fetchImageAttrSchema,
+  resolveQualityConfig,
   FALLBACK_IMAGE_ATTR_SCHEMA,
   type ImageActionsConfig,
   type ImageAttrSchema,
@@ -845,7 +879,8 @@ const navItems = computed(() => {
       { key: 'storage', icon: 'cloud', label: t('knowledgeEditor.sidebar.storage') },
       { key: 'chunking', icon: 'file-copy', label: t('knowledgeEditor.sidebar.chunking') },
       { key: 'graph', icon: 'chart-bubble', label: t('knowledgeEditor.sidebar.graph') },
-      { key: 'advanced', icon: 'setting', label: t('knowledgeEditor.sidebar.advanced') }
+      { key: 'advanced', icon: 'setting', label: t('knowledgeEditor.sidebar.advanced') },
+      { key: 'quality', icon: 'check-circle', label: t('knowledgeBase.quality.settings') }
     )
     if (editorMode.value === 'edit' && activeKbId.value) {
       items.push({ key: 'datasource', icon: 'cloud-download', label: t('knowledgeEditor.sidebar.datasource'), badge: dsCount.value || undefined })
@@ -874,7 +909,7 @@ const navGroups = computed(() => {
     {
       key: 'processing',
       label: t('knowledgeEditor.navGroups.processing'),
-      items: pickItems(['parser', 'chunking', 'multimodal', 'asr', 'graph', 'advanced']),
+      items: pickItems(['parser', 'chunking', 'multimodal', 'asr', 'graph', 'advanced', 'quality']),
     },
     {
       key: 'data',
@@ -908,6 +943,13 @@ const embeddingTakesImages = computed(() => {
   return !model || !!model.capabilities?.input?.includes('image')
 })
 const isFAQ = computed(() => formData.value?.type === 'faq')
+
+// Placeholder for the required-sections JSON textarea. Shows the shape the
+// backend expects (a map of doc type -> required headings) without leaking a
+// real template (the built-in Diátaxis templates are backend-owned).
+const qualitySectionsPlaceholder = computed(() =>
+  t('knowledgeBase.quality.requiredSectionsPlaceholder'),
+)
 
 const kbCreateNeedsEmbedding = computed(() => {
   if (!formData.value || formData.value.type === 'faq') return false
@@ -1044,6 +1086,13 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
       enabled: false,
       modelId: '',
       customInstructions: ''
+    },
+    // 质量治理：与后端默认一致（启用、advisory、空覆盖列表=用内置模板）。
+    qualityConfig: {
+      enabled: true,
+      gateMode: 'advisory' as 'advisory' | 'enforce',
+      requiredMetadata: [] as string[],
+      requiredSectionsJson: '',
     },
     wikiConfig: {
       autoGenerate: true,
@@ -1213,6 +1262,20 @@ const loadKBData = async (
         // backend treats that as "skip", so mirror it here.
         skipIfTagged: kb.auto_tag_config?.skip_if_tagged ?? true
       },
+      // quality_config is nil/partial on KBs that never set it (backend uses
+      // omitempty/nil=inherit); resolveQualityConfig fills concrete defaults so
+      // the form never reads undefined.
+      qualityConfig: (() => {
+        const qc = resolveQualityConfig((kb as any).quality_config);
+        return {
+          enabled: qc.enabled,
+          gateMode: qc.gate_mode,
+          requiredMetadata: qc.required_metadata,
+          requiredSectionsJson: Object.keys(qc.required_sections).length
+            ? JSON.stringify(qc.required_sections, null, 2)
+            : '',
+        };
+      })(),
       profileConfig: {
         enabled: kb.profile_config?.enabled || false,
         modelId: kb.profile_config?.model_id || '',
@@ -1427,6 +1490,25 @@ async function loadTenantDefaultStorageProvider(force = false) {
     )
   } catch {
     tenantDefaultStorageProvider.value = editorResources.resolveUsableStorageProvider()
+  }
+}
+
+/**
+ * Parse the "required sections" JSON textarea. Empty or invalid input returns
+ * undefined so the backend keeps its built-in Diátaxis template (a non-nil
+ * quality_config replaces the whole config, so `undefined` here drops the
+ * `required_sections` key and lets the backend apply defaults).
+ */
+function parseQualitySections(text: string): Record<string, string[]> | undefined {
+  if (!text.trim()) return undefined
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, string[]>
+    }
+    return undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -1677,6 +1759,14 @@ const buildSubmitData = () => {
     custom_instructions: formData.value.profileConfig?.customInstructions || ''
   }
 
+  // 质量治理配置：后端非 nil 即整体替换（Task 12 裁决），所以每次都要带全字段。
+  data.quality_config = {
+    enabled: formData.value.qualityConfig?.enabled ?? true,
+    gate_mode: formData.value.qualityConfig?.gateMode || 'advisory',
+    required_metadata: formData.value.qualityConfig?.requiredMetadata || [],
+    required_sections: parseQualitySections(formData.value.qualityConfig?.requiredSectionsJson || ''),
+  }
+
   if (formData.value.type === 'faq') {
     data.faq_config = {
       index_mode: formData.value.faqConfig?.indexMode || 'question_only',
@@ -1805,6 +1895,7 @@ const doSubmit = async () => {
       if (formData.value.type !== 'faq') {
         updateConfig.auto_tag_config = data.auto_tag_config
         updateConfig.profile_config = data.profile_config
+        updateConfig.quality_config = data.quality_config
         updateConfig.indexing_strategy = {
           vector_enabled: formData.value.indexingStrategy?.vectorEnabled ?? true,
           keyword_enabled: formData.value.indexingStrategy?.keywordEnabled ?? true,
