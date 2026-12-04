@@ -116,6 +116,10 @@ type KnowledgeBase struct {
 	// ProfileConfig controls automatic generation of the knowledge-base
 	// description from per-document profiles (document knowledge bases only).
 	ProfileConfig *KnowledgeBaseProfileConfig `yaml:"profile_config" json:"profile_config" gorm:"column:profile_config;type:json" extensions:"x-agent,x-agent-detail"` //nolint:lll // one-line struct tag
+	// QualityConfig controls per-KB document quality governance (evaluation on
+	// ingest, gate mode, metadata/section overrides). nil means "inherit the
+	// global default: enabled, advisory".
+	QualityConfig *KnowledgeQualityConfig `yaml:"quality_config" json:"quality_config" gorm:"column:quality_config;type:json" extensions:"x-agent,x-agent-detail"` //nolint:lll // one-line struct tag
 	// GeneratedProfile is the machine-generated description: a gist, merged
 	// topics, typical questions and the aggregate snapshot they came from. It
 	// never overwrites the user-authored Description; both are shown to agents.
@@ -181,6 +185,9 @@ type KnowledgeBaseConfig struct {
 	// ProfileConfig controls optional automatic knowledge-base description
 	// generation. nil means "no change" when updating.
 	ProfileConfig *KnowledgeBaseProfileConfig `yaml:"profile_config" json:"profile_config"`
+	// QualityConfig replaces the document-quality settings when set. nil means
+	// no change on update.
+	QualityConfig *KnowledgeQualityConfig `yaml:"quality_config" json:"quality_config,omitempty"`
 	// IndexingStrategy controls which indexing pipelines are active.
 	// nil means "no change" when updating (preserves existing strategy).
 	IndexingStrategy *IndexingStrategy `yaml:"indexing_strategy"       json:"indexing_strategy"`

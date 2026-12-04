@@ -273,6 +273,13 @@ type Knowledge struct {
 	SupersededBy string `json:"superseded_by"    gorm:"column:superseded_by;type:varchar(36);not null;default:''"`
 	// LifecycleNote is a free-form note explaining the current lifecycle state.
 	LifecycleNote string `json:"lifecycle_note"   gorm:"column:lifecycle_note;type:varchar(500);not null;default:''"`
+	// QualityStatus is the latest document-quality verdict; the empty string
+	// means "never checked" (column default). Only QualityStatusFail can be
+	// gated out of retrieval, and only when the KB enables enforce mode.
+	QualityStatus string `json:"quality_status" gorm:"type:varchar(16);not null;default:'';index" extensions:"x-agent"`
+	// QualityCheckedAt is when the current quality report was produced; nil
+	// means the document has never been checked.
+	QualityCheckedAt *time.Time `json:"quality_checked_at,omitempty" gorm:"column:quality_checked_at"`
 	// EffectiveStatus is the read-time computed status (active may read as expired
 	// once valid_to has passed). Populated by the service layer; never persisted.
 	EffectiveStatus string `json:"effective_lifecycle_status" gorm:"-"`
