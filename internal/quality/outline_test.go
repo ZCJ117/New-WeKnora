@@ -80,3 +80,29 @@ func TestParseOutlineFrontmatter(t *testing.T) {
 	assert.Equal(t, "how-to", outline.Frontmatter["type"])
 	assert.Equal(t, "配置单点登录", outline.Frontmatter["title"])
 }
+
+// TestParseOutlineFrontmatterSectionNotEmpty guards against a coordinate-space
+// mismatch: heading.Line is numbered against the full document (frontmatter
+// included), so section text must be sliced from that same source. Slicing the
+// frontmatter-stripped body with full-document line numbers yields an empty
+// section and a bogus "empty section" warning.
+func TestParseOutlineFrontmatterSectionNotEmpty(t *testing.T) {
+	// Body is intentionally longer than emptySectionRuneThreshold so a correct
+	// slice is judged non-empty; the point is the slice must find the text at
+	// all. (The brief's "正文" alone is < 20 runes, so it cannot assert IsEmpty.)
+	md := "---\ntype: how-to\ntitle: 配置单点登录\n---\n\n# 配置\n\n这是配置单点登录的正文内容，包含足够的字符以超过空章节阈值。\n"
+	outline := ParseOutline(md)
+
+	var found bool
+	var charCount int
+	var isEmpty bool
+	for _, s := range outline.Sections {
+		if s.Level == 1 && s.Title == "配置" {
+			found, charCount, isEmpty = true, s.CharCount, s.IsEmpty
+			break
+		}
+	}
+	require.True(t, found, "应找到 `# 配置` 对应的章节")
+	assert.False(t, isEmpty, "frontmatter 后的章节不应被误判为空")
+	assert.Greater(t, charCount, 0, "章节应切到正文，而非空字符串")
+}

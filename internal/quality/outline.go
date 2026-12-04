@@ -68,7 +68,11 @@ func ParseOutline(md string) *types.Outline {
 	})
 	outline.HeadingCount = len(outline.Headings)
 
-	outline.Sections = buildSections(body, outline.Headings)
+	// Section slicing must share the heading line-number coordinate space, which
+	// is built over the full src (frontmatter included). Passing `md` keeps both
+	// aligned; since section text starts after the heading line, frontmatter
+	// bytes (which precede the first heading) never leak into any section.
+	outline.Sections = buildSections(md, outline.Headings)
 
 	// Links + images.
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
