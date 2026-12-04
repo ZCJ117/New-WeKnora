@@ -1421,6 +1421,7 @@ export default {
       issues: '問題清單',
       noIssues: '未發現問題',
       recheck: '重新檢查',
+      severity: { error: '錯誤', warning: '警告' },
       overview: '品質治理',
       overviewTitle: '知識庫品質概覽',
       passRate: '通過率',

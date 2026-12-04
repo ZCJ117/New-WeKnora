@@ -52,6 +52,7 @@ import AssistantActionsButton from '@/components/assistant/AssistantActionsButto
 import KbUploadSourceDropdown from './components/KbUploadSourceDropdown.vue';
 import KbFolderTree from './components/KbFolderTree.vue';
 import BatchTagDialog from './components/BatchTagDialog.vue';
+import QualityReportDrawer from './components/QualityReportDrawer.vue';
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@/stores/uploadConfirm';
 import { useUploadTasksStore } from '@/stores/uploadTasks';
@@ -2943,6 +2944,14 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     :pre-selected-tag-ids="batchTagPreSelectedIds"
     :confirm-loading="batchTagging"
     @update:visible="batchTagDialogVisible = $event" @confirm="onBatchTagConfirm" />
+
+  <!-- 文档质量报告抽屉（重检按钮按 Editor+ 权限显示） -->
+  <QualityReportDrawer
+    :visible="qualityDrawerVisible"
+    :knowledge-id="qualityKnowledgeId"
+    :can-recheck="canEdit"
+    @update:visible="qualityDrawerVisible = $event"
+  />
 
   <!-- 生命周期设置弹窗 -->
   <t-dialog

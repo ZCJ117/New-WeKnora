@@ -1421,6 +1421,7 @@ export default {
       issues: 'Проблемы',
       noIssues: 'Проблем не обнаружено',
       recheck: 'Перепроверить',
+      severity: { error: 'Ошибка', warning: 'Предупреждение' },
       overview: 'Качество',
       overviewTitle: 'Качество базы знаний',
       passRate: 'Доля пройденных',

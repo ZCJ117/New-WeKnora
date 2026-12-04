@@ -108,6 +108,7 @@ export default {
       issues: 'Issues',
       noIssues: 'No issues found',
       recheck: 'Recheck',
+      severity: { error: 'Error', warning: 'Warning' },
       overview: 'Quality',
       overviewTitle: 'Knowledge base quality',
       passRate: 'Pass rate',

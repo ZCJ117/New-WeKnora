@@ -108,6 +108,7 @@ export default {
       issues: '問題一覧',
       noIssues: '問題は見つかりませんでした',
       recheck: '再チェック',
+      severity: { error: 'エラー', warning: '警告' },
       overview: '品質管理',
       overviewTitle: 'ナレッジベース品質概要',
       passRate: '合格率',

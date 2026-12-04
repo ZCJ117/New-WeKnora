@@ -1421,6 +1421,7 @@ export default {
       issues: '问题清单',
       noIssues: '未发现问题',
       recheck: '重新检查',
+      severity: { error: '错误', warning: '警告' },
       overview: '质量治理',
       overviewTitle: '知识库质量概览',
       passRate: '通过率',

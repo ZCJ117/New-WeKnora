@@ -1421,6 +1421,7 @@ export default {
       issues: '문제 목록',
       noIssues: '문제가 발견되지 않았습니다',
       recheck: '다시 검사',
+      severity: { error: '오류', warning: '경고' },
       overview: '품질 관리',
       overviewTitle: '지식베이스 품질 개요',
       passRate: '통과율',
