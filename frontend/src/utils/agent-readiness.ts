@@ -4,6 +4,11 @@ import { allowedToolsInclude } from './legacy-tool-names'
 
 export type AgentNotReadyReasonKey = 'summary_model' | 'rerank_model' | 'allowed_tools'
 
+/** Modes that run the agent pipeline (anything but quick-answer RAG). */
+export function isAgentModeConfig(mode?: string): boolean {
+  return mode === 'smart-reasoning' || mode === 'deep-retrieval'
+}
+
 /**
  * An agent is chat-ready only when it explicitly references a usable chat
  * model. Merely having some built-in/default model in the tenant must not hide

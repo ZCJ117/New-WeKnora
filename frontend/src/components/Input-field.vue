@@ -32,6 +32,7 @@ import {
   effectiveContextWindow,
 } from '@/utils/contextWindow';
 import { type CustomAgent, BUILTIN_QUICK_ANSWER_ID, BUILTIN_SMART_REASONING_ID } from '@/api/agent';
+import { isAgentModeConfig } from '@/utils/agent-readiness';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { useEditorResourcesStore } from '@/stores/editorResources';
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities';
@@ -2370,7 +2371,7 @@ const createSession = async (
     }
     actualAgent = builtin || agentToCheck;
   }
-  const isAgentMode = actualAgent.config?.agent_mode === 'smart-reasoning';
+  const isAgentMode = isAgentModeConfig(actualAgent.config?.agent_mode);
   const { keys: notReadyKeys, labels: notReadyReasons } = collectAgentNotReadyReasons(
     actualAgent,
     isAgentMode,
@@ -2566,7 +2567,7 @@ const handleSelectAgent = async (agent: CustomAgent, sourceTenantId?: string) =>
   }
 
   // 根据智能体的 agent_mode 判断是否为 Agent 模式
-  const isAgentType = agent.config?.agent_mode === 'smart-reasoning';
+  const isAgentType = isAgentModeConfig(agent.config?.agent_mode);
 
   // 统一检查智能体是否就绪（内置和自定义智能体使用相同逻辑）
   const actualAgent = agent.is_builtin && !sourceTenantId

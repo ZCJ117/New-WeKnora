@@ -36,7 +36,7 @@ export function customAgentStreamMode(
   const id = agentId || BUILTIN_QUICK_ANSWER_ID
   if (id === BUILTIN_QUICK_ANSWER_ID || id === BUILTIN_SMART_REASONING_ID) return null
   if (!config) return null
-  return config.agent_mode === 'smart-reasoning'
+  return config.agent_mode === 'smart-reasoning' || config.agent_mode === 'deep-retrieval'
 }
 
 /** Reconcile builtin agent id with isAgentEnabled after localStorage reload. */

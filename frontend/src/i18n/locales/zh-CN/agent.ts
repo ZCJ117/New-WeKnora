@@ -1860,6 +1860,7 @@ export default {
       descriptionPlaceholder: '请输入智能体描述',
       normalDesc: '快速响应，直接回答问题',
       agentDesc: '多步思考，深度分析复杂问题',
+      deepDesc: '强制多轮补检，先核对证据再回答',
       model: '模型',
       modelPlaceholder: '请选择模型',
       systemPrompt: '系统提示词',
@@ -2035,6 +2036,7 @@ export default {
     },
     type: {
       normal: '快速问答',
+      deep: '深度检索',
       agent: '智能推理'
     },
     capabilities: {

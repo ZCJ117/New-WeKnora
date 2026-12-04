@@ -78,6 +78,19 @@ test('refreshing the agents snapshot switches a custom agent to agent chat after
   assert.equal(state.isAgentEnabled, true)
 })
 
+test('refreshing the agents snapshot enables agent chat for deep-retrieval', async () => {
+  const { loadAgents, calls, state } = loadScenario({
+    agentId: 'agent-a',
+    mode: 'deep-retrieval',
+    isAgentEnabled: false,
+  })
+
+  await loadAgents()
+
+  assert.deepEqual(calls, [true], 'a quick-answer -> deep-retrieval edit must enable the agent pipeline')
+  assert.equal(state.isAgentEnabled, true)
+})
+
 test('refreshing the agents snapshot switches a custom agent back to knowledge chat', async () => {
   const { loadAgents, calls, state } = loadScenario({
     agentId: 'agent-a',

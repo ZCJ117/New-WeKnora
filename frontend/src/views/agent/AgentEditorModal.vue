@@ -65,6 +65,7 @@
             <div class="setting-info">
               <label>{{ $t('agent.editor.mode') }} <span class="required">*</span></label>
               <p class="desc">{{ agentMode === 'smart-reasoning' ? $t('agent.editor.agentDesc') :
+                agentMode === 'deep-retrieval' ? $t('agent.editor.deepDesc') :
                 $t('agent.editor.normalDesc') }}</p>
             </div>
             <div class="setting-control">
@@ -75,12 +76,15 @@
                 <t-radio-button value="smart-reasoning">
                   {{ $t('agent.type.agent') }}
                 </t-radio-button>
+                <t-radio-button value="deep-retrieval">
+                  {{ $t('agent.type.deep') }}
+                </t-radio-button>
               </t-radio-group>
             </div>
           </div>
 
           <!-- 智能体类型（仅智能推理模式下显示） -->
-          <div v-if="isAgentMode && agentTypePresets.length > 0" class="setting-row setting-row--emphasize"
+          <div v-if="isSmartReasoningMode && agentTypePresets.length > 0" class="setting-row setting-row--emphasize"
             data-guide="agent-create-agent-type">
             <div class="setting-info">
               <label>{{ $t('agentEditor.agentType.label') }}</label>
@@ -1128,7 +1132,7 @@
       </div>
 
       <!-- 工具配置（仅 Agent 模式） -->
-      <div v-show="currentSection === 'tools' && isAgentMode" class="section">
+      <div v-show="currentSection === 'tools' && isSmartReasoningMode" class="section">
         <div class="section-header">
           <h2>{{ $t('agent.editor.toolsConfig') }}</h2>
           <p class="section-description">{{ $t('agent.editor.toolsConfigDesc') }}</p>
@@ -1257,7 +1261,7 @@
       </div>
 
       <!-- MCP 服务配置（仅 Agent 模式） -->
-      <div v-show="currentSection === 'mcp' && isAgentMode" class="section">
+      <div v-show="currentSection === 'mcp' && isSmartReasoningMode" class="section">
         <div class="section-header">
           <h2>{{ $t('agentEditor.mcp.label') }}</h2>
           <p class="section-description">{{ $t('agentEditor.mcp.desc') }}</p>
@@ -1323,7 +1327,7 @@
       </div>
 
       <!-- 技能：脚本跑在所选沙箱里，可用列表也来自这份配置 -->
-      <div v-show="currentSection === 'skills' && isAgentMode" class="section">
+      <div v-show="currentSection === 'skills' && isSmartReasoningMode" class="section">
         <div class="section-header">
           <h2>{{ $t('agent.editor.skillsConfig') }}</h2>
           <p class="section-description">{{ hostOnly ? $t('agent.editor.hostSkillsConfigDesc') : $t('agent.editor.skillsConfigDesc') }}</p>
@@ -1619,7 +1623,7 @@
       </div>
 
       <!-- 网络搜索配置 -->
-      <div v-show="currentSection === 'websearch'" class="section">
+      <div v-show="currentSection === 'websearch' && !isDeepRetrieval" class="section">
         <div class="section-header">
           <h2>{{ $t('agent.editor.webSearchConfig') }}</h2>
           <p class="section-description">{{ $t('agent.editor.webSearchConfigDesc') }}</p>
@@ -2513,7 +2517,7 @@ const defaultSandboxWriteMaxCompletionTokens = 24576;
 const defaultTemperature = ref(0.7);
 
 const defaultMaxCompletionTokensFor = (mode: string, sandboxConfigId?: string) => {
-  if (mode === 'smart-reasoning') {
+  if (mode === 'smart-reasoning' || mode === 'deep-retrieval') {
     return sandboxConfigId
       ? defaultSandboxWriteMaxCompletionTokens
       : defaultSmartReasoningMaxCompletionTokens;
@@ -2860,10 +2864,12 @@ const navItems = computed(() => {
   if (hasKnowledgeBase.value && !isAgentMode.value) {
     items.push({ key: 'retrieval', icon: 'search', label: t('agent.editor.retrievalStrategy') });
   }
-  items.push({ key: 'websearch', icon: 'internet', label: t('agent.editor.webSearchConfig') });
+  if (!isDeepRetrieval.value) {
+    items.push({ key: 'websearch', icon: 'internet', label: t('agent.editor.webSearchConfig') });
+  }
   items.push({ key: 'multimodal', icon: 'attach', label: t('agentEditor.imageUpload.navLabel') });
-  // Agent 模式能力
-  if (isAgentMode.value) {
+  // Agent 模式能力（工具 / MCP / Skills 仅智能推理模式开放）
+  if (isSmartReasoningMode.value) {
     items.push({ key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig') });
     items.push({ key: 'mcp', icon: 'server', label: t('agentEditor.mcp.label') });
     items.push({ key: 'skills', icon: SKILL_ICON, label: t('agent.editor.skillsConfig') });
@@ -2911,7 +2917,7 @@ const defaultFormData = {
   is_builtin: false,
   config: {
     // 基础设置
-    agent_mode: 'smart-reasoning' as 'quick-answer' | 'smart-reasoning',
+    agent_mode: 'smart-reasoning' as 'quick-answer' | 'smart-reasoning' | 'deep-retrieval',
     system_prompt: '',
     context_template: '',
     // 模型设置
@@ -3068,10 +3074,16 @@ const applyDefaultModelsIfEmpty = () => {
 
 const agentMode = computed({
   get: () => formData.value.config.agent_mode,
-  set: (val: 'quick-answer' | 'smart-reasoning') => { formData.value.config.agent_mode = val; }
+  set: (val: 'quick-answer' | 'smart-reasoning' | 'deep-retrieval') => {
+    formData.value.config.agent_mode = val;
+  }
 });
 
-const isAgentMode = computed(() => agentMode.value === 'smart-reasoning');
+// 除快速问答外的模式都走 Agent 流水线。
+const isAgentMode = computed(() => agentMode.value !== 'quick-answer');
+// 工具 / MCP / Skills 等开放能力仅智能推理模式提供。
+const isSmartReasoningMode = computed(() => agentMode.value === 'smart-reasoning');
+const isDeepRetrieval = computed(() => agentMode.value === 'deep-retrieval');
 
 const effectiveDefaultMaxCompletionTokens = computed(() =>
   defaultMaxCompletionTokensFor(agentMode.value, formData.value.config.sandbox_config_id),
@@ -3751,7 +3763,7 @@ watch(() => props.visible, async (val) => {
       newFormData.config.max_iterations = -1;
       newFormData.config.temperature = defaultTemperature.value;
       // 应用系统默认提示词（根据模式填充）
-      const isAgent = newFormData.config.agent_mode === 'smart-reasoning';
+      const isAgent = newFormData.config.agent_mode !== 'quick-answer';
       if (isAgent) {
         // Agent 模式使用 agent-config 的默认系统提示词
         if (defaultAgentSystemPrompt.value) {
@@ -3882,7 +3894,7 @@ const initSkillsSelectionMode = () => {
 // 内置智能体：填入系统默认值
 const fillBuiltinAgentDefaults = () => {
   const config = formData.value.config;
-  const isAgent = config.agent_mode === 'smart-reasoning';
+  const isAgent = config.agent_mode !== 'quick-answer';
 
   if (isAgent) {
     // Agent 模式：使用 agent-config 的默认提示词
@@ -4002,6 +4014,23 @@ watch(skillsSelectionMode, (mode) => {
 
 // 监听模式变化，自动调整配置
 watch(agentMode, (val, _oldVal) => {
+  if (val === 'deep-retrieval') {
+    // 深度检索：固定检索工具集，保证 max_iterations 足以完成多轮补检。
+    if (!isInitializing.value) keepAllowedToolsUnset.value = false;
+    formData.value.config.allowed_tools = [
+      'search_knowledge', 'read_document', 'list_documents', 'ask_user',
+    ];
+    if (formData.value.config.max_iterations >= 0 && formData.value.config.max_iterations <= 1) {
+      formData.value.config.max_iterations = 12;
+    }
+    if (defaultAgentSystemPrompt.value) {
+      const isDefaultNormalPrompt = formData.value.config.system_prompt === defaultNormalSystemPrompt.value;
+      if (!formData.value.config.system_prompt || isDefaultNormalPrompt) {
+        formData.value.config.system_prompt = defaultAgentSystemPrompt.value;
+      }
+    }
+    return;
+  }
   if (val === 'smart-reasoning') {
     // 切换到 Agent 模式，根据知识库配置启用工具。
     // 注意：默认不注入 thinking / todo_write —— 它们用于显式反思或多步计划，
@@ -4073,8 +4102,8 @@ watch(hasKnowledgeBase, (hasKB, oldHasKB) => {
     currentSection.value = 'basic';
   }
 
-  // 初始化期间或非 Agent 模式下不自动调整工具
-  if (isInitializing.value || !isAgentMode.value) return;
+  // 初始化期间或非智能推理模式下不自动调整工具（Deep 模式使用固定工具集）
+  if (isInitializing.value || !isSmartReasoningMode.value) return;
 
   // 保持未设置（使用默认工具）时不补工具，否则保存后会丢掉默认工具。
   if (hasKB && !oldHasKB && !keepAllowedToolsUnset.value) {
@@ -4086,12 +4115,13 @@ watch(hasKnowledgeBase, (hasKB, oldHasKB) => {
 });
 
 // 监听运行模式变化，自动切换页面
-watch(isAgentMode, (isAgent) => {
+watch([isAgentMode, isSmartReasoningMode], ([isAgent, isSmart]) => {
   // 如果当前在高级设置或检索策略页面但切换到了Agent模式，切换到基础设置
   if (isAgent && (currentSection.value === 'advanced' || currentSection.value === 'retrieval')) {
     currentSection.value = 'basic';
   }
-  if (!isAgent && (currentSection.value === 'skills' || currentSection.value === 'sandbox')) {
+  if (!isSmart && (currentSection.value === 'skills' || currentSection.value === 'sandbox' ||
+    currentSection.value === 'tools' || currentSection.value === 'mcp')) {
     currentSection.value = 'basic';
   }
 });

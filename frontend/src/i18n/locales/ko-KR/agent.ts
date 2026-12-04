@@ -1860,6 +1860,7 @@ export default {
       descriptionPlaceholder: '에이전트 설명을 입력하세요.',
       normalDesc: '신속하게 응답하고 질문에 직접 답변하세요.',
       agentDesc: '복잡한 문제에 대한 다단계 사고와 심층 분석',
+      deepDesc: '근거를 확인할 때까지 여러 차례 검색을 강제합니다',
       model: '모델',
       modelPlaceholder: '모델을 선택하세요.',
       systemPrompt: '시스템 프롬프트',
@@ -2035,6 +2036,7 @@ export default {
     },
     type: {
       normal: '빠른 Q&A',
+      deep: '딥 리서치',
       agent: '에이전트 추론'
     },
     capabilities: {

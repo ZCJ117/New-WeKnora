@@ -731,6 +731,7 @@ export default {
     },
     type: {
       normal: 'クイック回答',
+      deep: 'ディープ検索',
       agent: 'スマート推論'
     },
     mode: {
@@ -846,6 +847,7 @@ export default {
       descriptionPlaceholder: 'エージェントの説明を入力してください',
       normalDesc: '素早く応答し、直接回答します',
       agentDesc: '多段階の思考で、複雑な質問を深く分析します',
+      deepDesc: '根拠を確認するまで複数回の検索を強制します',
       model: 'モデル',
       modelPlaceholder: 'モデルを選択',
       systemPrompt: 'システムプロンプト',

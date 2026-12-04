@@ -18,8 +18,8 @@
               :class="{ selected: isMyAgentSelected(agent) }" @mouseenter="onOptionEnter(agent, $event)"
               @mouseleave="onOptionLeave" @click="selectAgent(agent)">
               <div v-if="agent.id === BUILTIN_QUICK_ANSWER_ID || agent.id === BUILTIN_SMART_REASONING_ID"
-                class="builtin-icon" :class="agent.config?.agent_mode === 'smart-reasoning' ? 'agent' : 'normal'">
-                <TIcon :name="agent.config?.agent_mode === 'smart-reasoning' ? 'control-platform' : 'chat'"
+                class="builtin-icon" :class="isAgentConfig(agent) ? 'agent' : 'normal'">
+                <TIcon :name="isAgentConfig(agent) ? 'control-platform' : 'chat'"
                   size="13px" />
               </div>
               <div v-else-if="agent.avatar" class="builtin-avatar">{{ agent.avatar }}</div>
@@ -91,8 +91,8 @@
             <template
               v-if="activeDetail.agent.id === BUILTIN_QUICK_ANSWER_ID || activeDetail.agent.id === BUILTIN_SMART_REASONING_ID">
               <div class="builtin-icon detail-icon"
-                :class="activeDetail.agent.config?.agent_mode === 'smart-reasoning' ? 'agent' : 'normal'">
-                <TIcon :name="activeDetail.agent.config?.agent_mode === 'smart-reasoning' ? 'control-platform' : 'chat'"
+                :class="isAgentConfig(activeDetail.agent) ? 'agent' : 'normal'">
+                <TIcon :name="isAgentConfig(activeDetail.agent) ? 'control-platform' : 'chat'"
                   size="14px" />
               </div>
             </template>
@@ -126,8 +126,7 @@
 
           <div class="detail-tags">
             <span class="detail-tag">
-              {{ activeDetail.agent.config?.agent_mode === 'smart-reasoning' ? $t('agent.type.agent') :
-                $t('agent.type.normal') }}
+              {{ agentModeLabel(activeDetail.agent) }}
             </span>
             <span v-if="getKbCapability(activeDetail.agent)" class="detail-tag">{{ getKbCapability(activeDetail.agent)
               }}</span>
@@ -196,6 +195,7 @@ import {
   resolveAgentNotReadySection,
   resolveAgentNotReadyHighlight,
   canLocallyConfigureAgent,
+  isAgentModeConfig,
   type AgentNotReadyReasonKey,
 } from '@/utils/agent-readiness';
 import { formatLocalizedList } from '@/utils/format-list';
@@ -387,8 +387,18 @@ const formatAgentNotReadyReasons = (
   });
 };
 
+const isAgentConfig = (agent: CustomAgent): boolean =>
+  isAgentModeConfig(agent.config?.agent_mode)
+
+const agentModeLabel = (agent: CustomAgent): string =>
+  agent.config?.agent_mode === 'deep-retrieval'
+    ? t('agent.type.deep')
+    : isAgentConfig(agent)
+      ? t('agent.type.agent')
+      : t('agent.type.normal')
+
 const getAgentNotReadyReasonKeysFor = (agent: CustomAgent, sourceTenantId?: string) => {
-  const isAgentMode = agent.config?.agent_mode === 'smart-reasoning';
+  const isAgentMode = isAgentModeConfig(agent.config?.agent_mode);
   const isSharedAgent = !!sourceTenantId;
   return getAgentNotReadyReasonKeys(agent.config, modelsList.value, {
     isAgentMode,

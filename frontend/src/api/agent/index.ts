@@ -33,7 +33,16 @@ export interface QuestionSuggestionConfig {
 
 export interface CustomAgentConfig {
   // ===== 基础设置 =====
-  agent_mode?: 'quick-answer' | 'smart-reasoning';  // 运行模式：quick-answer=RAG模式, smart-reasoning=ReAct Agent模式
+  agent_mode?: 'quick-answer' | 'smart-reasoning' | 'deep-retrieval';  // 运行模式：quick-answer=RAG模式, smart-reasoning=ReAct Agent模式, deep-retrieval=强制多轮补检
+  // Deep Retrieval 预算；nil/未设置表示使用默认值。仅在 agent_mode === 'deep-retrieval' 时生效。
+  deep_retrieval?: {
+    max_retrieval_rounds?: number;
+    max_retrieval_calls?: number;
+    retrieval_timeout_sec?: number;
+    min_evidence_score?: number;
+    stale_rounds?: number;
+    max_gate_retries?: number;
+  };
   // 智能推理模式下的类型预设，用于一键应用"系统提示词 + 工具 + KB 兼容性"组合
   // 仅在 agent_mode === 'smart-reasoning' 时生效；quick-answer 模式忽略
   agent_type?: AgentType;
