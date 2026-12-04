@@ -1104,7 +1104,7 @@ const ensureSelectedAgentNotDisabled = () => {
   // selectAgent 内部仅对两个 builtin 常量自动切 isAgentEnabled；自定义 agent 兜底时
   // 需要按其 agent_mode 显式同步一次，保证模式徽标与对话行为一致。
   if (fallback.id !== BUILTIN_QUICK_ANSWER_ID && fallback.id !== BUILTIN_SMART_REASONING_ID) {
-    settingsStore.toggleAgent(fallback.config?.agent_mode === 'smart-reasoning')
+    settingsStore.toggleAgent(isAgentModeConfig(fallback.config?.agent_mode))
   }
 }
 
