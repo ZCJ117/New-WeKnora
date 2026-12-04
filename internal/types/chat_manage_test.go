@@ -29,6 +29,15 @@ func TestQueryIntentNeedsKBRetrieval(t *testing.T) {
 	}
 }
 
+func TestChatManageCloneCopiesRerankFallbackKeepTop(t *testing.T) {
+	original := &ChatManage{PipelineRequest: PipelineRequest{
+		RerankFallbackKeepTop: ChatRerankFallbackKeepTop,
+	}}
+	if got := original.Clone().RerankFallbackKeepTop; got != ChatRerankFallbackKeepTop {
+		t.Fatalf("Clone() RerankFallbackKeepTop = %d, want %d", got, ChatRerankFallbackKeepTop)
+	}
+}
+
 func TestChatManageNeedsRetrieval(t *testing.T) {
 	universalTarget := &SearchTarget{
 		Type:              SearchTargetTypeKnowledge,

@@ -140,6 +140,7 @@ func (s *sessionService) KnowledgeQA(
 			EmbeddingTopK:            s.cfg.Conversation.EmbeddingTopK,
 			RerankTopK:               s.cfg.Conversation.RerankTopK,
 			RerankThreshold:          s.cfg.Conversation.RerankThreshold,
+			RerankFallbackKeepTop:    types.ChatRerankFallbackKeepTop,
 			ChatModelID:              chatModelID,
 			ChatModelTenantID:        chatModelTenantID,
 			SummaryConfig:            summaryConfig,

@@ -35,7 +35,12 @@ func (s *rerankOnlyModelService) GetRerankModel(context.Context, string) (rerank
 
 func rerankChatManage(threshold float64) *types.ChatManage {
 	return &types.ChatManage{
-		PipelineRequest: types.PipelineRequest{RerankModelID: "rr-1", RerankTopK: 5, RerankThreshold: threshold},
+		PipelineRequest: types.PipelineRequest{
+			RerankModelID:         "rr-1",
+			RerankTopK:            5,
+			RerankThreshold:       threshold,
+			RerankFallbackKeepTop: types.ChatRerankFallbackKeepTop,
+		},
 		PipelineState: types.PipelineState{
 			RewriteQuery: "q",
 			SearchResult: []*types.SearchResult{
@@ -68,8 +73,8 @@ func TestPluginRerankRecordsDiagnostics(t *testing.T) {
 
 // An all-rejecting rerank keeps the strongest positive-scoring candidates as
 // a weak-relevance subset instead of ending the search with ErrSearchNothing,
-// and the diagnostics say why so the knowledge-search API can explain the
-// reduced result instead of returning a bare [].
+// and the diagnostics say why so the chat pipeline can explain the reduced
+// result instead of returning a bare [].
 func TestPluginRerankExplainsEmptyResult(t *testing.T) {
 	plugin := &PluginRerank{modelService: &rerankOnlyModelService{
 		reranker: &fixedReranker{scores: []float64{0.05, 0.1}},
@@ -85,6 +90,25 @@ func TestPluginRerankExplainsEmptyResult(t *testing.T) {
 	}
 	d := cm.RerankDiagnostics
 	if d == nil || d.Outcome != types.RerankOutcomeAllBelowThresholdKept || d.TopScore != 0.1 || d.CandidateCount != 2 {
+		t.Fatalf("diagnostics = %+v", d)
+	}
+}
+
+func TestPluginRerankWithoutFallbackKeepTopDropsWeakCandidates(t *testing.T) {
+	plugin := &PluginRerank{modelService: &rerankOnlyModelService{
+		reranker: &fixedReranker{scores: []float64{0.05, 0.1}},
+	}}
+	cm := rerankChatManage(0.3)
+	cm.RerankFallbackKeepTop = 0
+
+	err := plugin.OnEvent(context.Background(), types.CHUNK_RERANK, cm, func() *PluginError { return nil })
+	if err != ErrSearchNothing {
+		t.Fatalf("expected ErrSearchNothing, got %v", err)
+	}
+	if len(cm.RerankResult) != 0 {
+		t.Fatalf("rerank result = %+v", cm.RerankResult)
+	}
+	if d := cm.RerankDiagnostics; d == nil || d.Outcome != types.RerankOutcomeAllBelowThreshold {
 		t.Fatalf("diagnostics = %+v", d)
 	}
 }

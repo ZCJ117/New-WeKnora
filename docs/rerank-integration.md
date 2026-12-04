@@ -14,4 +14,4 @@ WeKnora 不依赖 rerank：未配置模型时该 stage 以 `no_model` 跳过，�
 
 ## 全灭降级
 
-聊天管线设置 `FallbackKeepTop=5`：当所有候选都低于阈值（含降级阈值与 top1 兜底）时，保留复合分最高、且模型分 > 0 的最多 5 条，`outcome=all_below_threshold_kept`，避免整轮检索因阈值全灭而返回空。检索 API 不设置该选项，行为保持原样。
+聊天管线设置 `FallbackKeepTop=5`：当所有候选都低于阈值（含降级阈值与 top1 兜底）时，保留复合分最高、且模型分 > 0 的最多 5 条，`outcome=all_below_threshold_kept`，避免整轮检索因阈值全灭而返回空。实现上由 `PipelineRequest.RerankFallbackKeepTop` 传递，聊天请求设为 5，检索 API 保持 0；共享的 `PluginRerank` 只读取该字段，不自行设置默认值。

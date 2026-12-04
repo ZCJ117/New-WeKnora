@@ -7,6 +7,12 @@ import (
 	"strings"
 )
 
+// ChatRerankFallbackKeepTop is the number of positive-scoring candidates the
+// chat pipeline keeps when every candidate misses the rerank threshold. The
+// retrieval-only search API leaves the request field at zero, preserving its
+// all-or-nothing rerank result.
+const ChatRerankFallbackKeepTop = 5
+
 // PipelineRequest holds immutable configuration set once at the request entry point.
 type PipelineRequest struct {
 	SessionID string `json:"session_id"`
@@ -42,6 +48,11 @@ type PipelineRequest struct {
 	RerankModelID   string  `json:"rerank_model_id"`
 	RerankTopK      int     `json:"rerank_top_k"`
 	RerankThreshold float64 `json:"rerank_threshold"`
+	// RerankFallbackKeepTop keeps up to this many positive-scoring candidates
+	// when every candidate is below the rerank threshold. The chat pipeline
+	// sets it to 5; the retrieval-only search API leaves it zero so an
+	// all-rejected rerank still returns an empty result there.
+	RerankFallbackKeepTop int `json:"-"`
 
 	// ChatModelTenantID is set internally after authorizing the source KB.
 	// It scopes only ChatModelID lookups, never retrieval or message storage.
@@ -355,6 +366,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			RerankModelID:            c.RerankModelID,
 			RerankTopK:               c.RerankTopK,
 			RerankThreshold:          c.RerankThreshold,
+			RerankFallbackKeepTop:    c.RerankFallbackKeepTop,
 			ChatModelID:              c.ChatModelID,
 			ChatModelTenantID:        c.ChatModelTenantID,
 			SummaryConfig:            c.SummaryConfig,
