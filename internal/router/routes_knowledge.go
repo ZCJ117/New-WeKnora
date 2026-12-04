@@ -159,6 +159,17 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 		k.POST("/folder", g.Contributor(), handler.MoveKnowledgeToFolder)
 		k.POST("/move", g.Contributor(), handler.MoveKnowledge)
 	}
+
+	// Document quality: read (Viewer+) and recheck (OwnedKnowledgeKBOrAdmin).
+	kRead.GET("/:id/quality", g.Viewer(), g.KBAccessReadFromKnowledgeIDParamWithUniversal("id"), handler.GetKnowledgeQuality)
+	k.POST("/:id/quality/recheck", g.OwnedKnowledgeKBOrAdmin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.RecheckKnowledgeQuality)
+
+	// KB-level governance overview / report list (read) and batch recheck (write).
+	kbQuality := g.apiKeyGroup(r.Group("/knowledge-bases/:id/quality"), apiKeyRetrieve(apiKeyFullAccess()))
+	kbQuality.GET("", g.Viewer(), g.KBAccessRead("id"), handler.GetKnowledgeBaseQualityOverview)
+	kbQuality.GET("/documents", g.Viewer(), g.KBAccessRead("id"), handler.ListKnowledgeQualityReports)
+	kbQualityWrite := g.apiKeyGroup(r.Group("/knowledge-bases/:id/quality"), apiKeyIngest(apiKeyFullAccess()))
+	kbQualityWrite.POST("/recheck", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.RecheckKnowledgeBaseQuality)
 }
 
 // RegisterFAQRoutes 注册 FAQ 相关路由

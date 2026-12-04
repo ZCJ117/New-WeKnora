@@ -156,6 +156,9 @@ type KnowledgeListFilter struct {
 	// (read-time computed) status is in this list. An empty list disables the
 	// lifecycle dimension entirely.
 	LifecycleStatus []string
+	// QualityStatus, when non-empty, keeps only documents whose quality_status
+	// is in this list. An empty list disables the quality dimension.
+	QualityStatus []string
 }
 
 // KnowledgeListSortField 是知识文件列表允许使用的排序字段。

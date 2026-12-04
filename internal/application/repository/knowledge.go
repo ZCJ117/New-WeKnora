@@ -200,6 +200,9 @@ func applyKnowledgeListFilter(query *gorm.DB, filter types.KnowledgeListFilter) 
 		}
 		query = query.Where("("+strings.Join(clauses, " OR ")+")", args...)
 	}
+	if len(filter.QualityStatus) > 0 {
+		query = query.Where("quality_status IN ?", filter.QualityStatus)
+	}
 	switch filter.FolderScope {
 	case types.FolderScopeExact:
 		query = query.Where("folder_path = ?", filter.FolderPath)

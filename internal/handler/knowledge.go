@@ -41,6 +41,7 @@ type KnowledgeHandler struct {
 	asynqClient       interfaces.TaskEnqueuer
 	spanRepo          repository.KnowledgeSpanRepository
 	backlog           backlogProbe
+	qualityService    interfaces.KnowledgeQualityService
 }
 
 // backlogProbe tells a backlogged document (work still queued) from a stuck
@@ -97,6 +98,7 @@ func NewKnowledgeHandler(
 	asynqClient interfaces.TaskEnqueuer,
 	spanRepo repository.KnowledgeSpanRepository,
 	housekeeping *service.HousekeepingService,
+	qualityService interfaces.KnowledgeQualityService,
 ) *KnowledgeHandler {
 	var backlog backlogProbe
 	if housekeeping != nil {
@@ -114,6 +116,7 @@ func NewKnowledgeHandler(
 		userSvc:           userSvc,
 		asynqClient:       asynqClient,
 		spanRepo:          spanRepo,
+		qualityService:    qualityService,
 	}
 }
 
@@ -1104,6 +1107,7 @@ func (h *KnowledgeHandler) ListKnowledge(c *gin.Context) {
 		FileType:        c.Query("file_type"),
 		ParseStatus:     c.Query("parse_status"),
 		LifecycleStatus: parseCommaSeparatedLifecycleStatuses(c.Query("lifecycle_status")),
+		QualityStatus:   parseCommaSeparatedQualityStatuses(c.Query("quality_status")),
 		Source:          c.Query("source"),
 		SortBy: types.KnowledgeListSortField(
 			c.DefaultQuery("sort_by", string(types.KnowledgeListSortByCreatedAt)),
@@ -3381,6 +3385,26 @@ func parseCommaSeparatedLifecycleStatuses(raw string) []string {
 		result = append(result, p)
 	}
 	return result
+}
+
+// parseCommaSeparatedQualityStatuses splits the quality_status query value.
+// Empty and unknown values are dropped; an empty result means "no filter".
+func parseCommaSeparatedQualityStatuses(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	valid := map[string]struct{}{
+		types.QualityStatusPass: {}, types.QualityStatusWarn: {},
+		types.QualityStatusFail: {}, types.QualityStatusUnknown: {},
+	}
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if _, ok := valid[p]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // parseFilterTime parses a query-string timestamp accepted by knowledge list
