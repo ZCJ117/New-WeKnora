@@ -11,7 +11,7 @@ import KnowledgeProcessingTimeline from '@/components/knowledge-processing-timel
 import { shownStall } from '@/utils/knowledgeProcessingStall';
 import type { FolderEntry } from '../folderTree';
 import { lifecycleColor, lifecycleI18nKey } from '@/utils/knowledgeLifecycle';
-import type { LifecycleStatus } from '@/api/knowledge-base';
+import type { LifecycleStatus, QualityStatus } from '@/api/knowledge-base';
 
 interface KnowledgeCard {
   id: string;
@@ -43,6 +43,8 @@ interface KnowledgeCard {
   effective_lifecycle_status?: string;
   valid_from?: string | null;
   valid_to?: string | null;
+  quality_status?: QualityStatus;
+  quality_checked_at?: string;
 }
 
 const props = defineProps<{

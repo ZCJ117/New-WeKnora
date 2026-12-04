@@ -562,6 +562,53 @@ export type KnowledgeListSortField = 'updated_at' | 'created_at' | 'file_name';
 export type KnowledgeListSortOrder = 'asc' | 'desc';
 export type LifecycleStatus = 'historical' | 'active' | 'pending' | 'expired' | 'superseded';
 
+// Document quality governance (mirrors internal/types/quality.go). The empty
+// string is the persisted default and means "never checked", distinct from
+// 'unknown' ("checked, but evaluation could not complete").
+export type QualityStatus = '' | 'pass' | 'warn' | 'fail' | 'unknown';
+
+export interface QualityIssue {
+  code: string;
+  severity: 'error' | 'warning';
+  category: string;
+  message: string;
+  suggestion?: string;
+  line?: number;
+}
+
+export interface KnowledgeQualityReport {
+  knowledge_id: string;
+  status: QualityStatus;
+  score: number;
+  doc_type: string;
+  doc_type_source: string;
+  error_count: number;
+  warning_count: number;
+  checked_at: string;
+  issues: QualityIssue[];
+}
+
+export interface KbQualityOverview {
+  total: number;
+  checked: number;
+  unchecked: number;
+  pass: number;
+  warn: number;
+  fail: number;
+  pass_rate: number;
+  by_category: Record<string, number>;
+  top_issues: Array<{ name: string; count: number }>;
+  gate_mode: 'advisory' | 'enforce';
+}
+
+/** Per-KB quality governance config; `null` means "inherit the global default". */
+export interface KnowledgeQualityConfigView {
+  enabled: boolean;
+  gate_mode: 'advisory' | 'enforce';
+  required_metadata: string[];
+  required_sections: Record<string, string[]>;
+}
+
 export interface ListKnowledgeFilesParams {
   page: number;
   page_size: number;
@@ -581,6 +628,8 @@ export interface ListKnowledgeFilesParams {
   folder_path?: string;
   /** 是否同时包含 folder_path 下所有子目录中的文档。 */
   folder_recursive?: boolean;
+  /** 按文档质量状态过滤；后端接受逗号分隔的多个状态。 */
+  quality_status?: QualityStatus;
 }
 
 export function listKnowledgeFiles(kbId: string, params: ListKnowledgeFilesParams, options?: KnowledgeReadOptions) {
@@ -958,4 +1007,57 @@ export function batchReparseKnowledge(kbId: string, ids: string[], processConfig
     ids,
     process_config: processConfig,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Document quality governance API (routes: internal/router/routes_knowledge.go).
+//
+// The backend wraps every payload as {success, data}; unwrap to the payload so
+// callers never handle the envelope (same shape as fetchImageAttrSchema above).
+// ---------------------------------------------------------------------------
+
+/** Current report for one document. Resolves `null` when never checked. */
+export async function getKnowledgeQuality(id: string): Promise<KnowledgeQualityReport | null> {
+  const res = await get<{ success: boolean; data: KnowledgeQualityReport | null }>(
+    `/api/v1/knowledge/${id}/quality`,
+  );
+  return res.data;
+}
+
+/** Enqueue a fresh evaluation for one document. */
+export async function recheckKnowledgeQuality(id: string): Promise<void> {
+  await post(`/api/v1/knowledge/${id}/quality/recheck`, {});
+}
+
+/** KB-level governance summary. */
+export async function getKbQualityOverview(kbId: string): Promise<KbQualityOverview> {
+  const res = await get<{ success: boolean; data: KbQualityOverview }>(
+    `/api/v1/knowledge-bases/${kbId}/quality`,
+  );
+  return res.data;
+}
+
+/** Per-document reports for a KB, optionally filtered/paginated. */
+export async function listQualityReports(
+  kbId: string,
+  params: { status?: string; offset?: number; limit?: number } = {},
+): Promise<KnowledgeQualityReport[]> {
+  const query = new URLSearchParams();
+  if (params.status) query.set('status', params.status);
+  if (params.offset !== undefined) query.set('offset', String(params.offset));
+  if (params.limit !== undefined) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  const res = await get<{ success: boolean; data: KnowledgeQualityReport[] }>(
+    `/api/v1/knowledge-bases/${kbId}/quality/documents${qs ? `?${qs}` : ''}`,
+  );
+  return res.data;
+}
+
+/** Enqueue evaluation for the whole KB (or the given documents). */
+export async function recheckKbQuality(kbId: string, ids?: string[]): Promise<{ enqueued: number }> {
+  const res = await post<{ success: boolean; data: { enqueued: number } }>(
+    `/api/v1/knowledge-bases/${kbId}/quality/recheck`,
+    { knowledge_ids: ids ?? [] },
+  );
+  return res.data;
 }

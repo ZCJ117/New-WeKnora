@@ -9,7 +9,7 @@ import FolderPickerMenu, { type FolderOption } from './FolderPickerMenu.vue';
 import { shownStall } from '@/utils/knowledgeProcessingStall';
 import type { FolderEntry } from '../folderTree';
 import { lifecycleColor } from '@/utils/knowledgeLifecycle';
-import type { LifecycleStatus } from '@/api/knowledge-base';
+import type { LifecycleStatus, QualityStatus } from '@/api/knowledge-base';
 
 interface Tag {
   id: string;
@@ -40,6 +40,8 @@ interface KnowledgeItem {
   effective_lifecycle_status?: string;
   valid_from?: string | null;
   valid_to?: string | null;
+  quality_status?: QualityStatus;
+  quality_checked_at?: string;
 }
 
 const props = defineProps<{
