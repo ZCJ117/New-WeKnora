@@ -110,6 +110,32 @@ func TestQualityRepoUpsertSnapshotThenReport(t *testing.T) {
 	assert.Equal(t, types.QualityStatusFail, qs, "UpsertReport must mirror status onto knowledges")
 }
 
+func TestQualityRepoListByKBOrderedCheckedAtDesc(t *testing.T) {
+	db := setupQualityTestDB(t)
+	repo := NewKnowledgeQualityRepository(db)
+	ctx := context.Background()
+	kbid := uuid.New().String()
+
+	base := time.Now().Add(-time.Hour)
+	checkedAts := []time.Time{base, base.Add(10 * time.Minute), base.Add(20 * time.Minute)}
+	for _, at := range checkedAts {
+		kid := uuid.New().String()
+		seedKnowledge(t, db, kid, kbid)
+		require.NoError(t, repo.UpsertReport(ctx, &types.KnowledgeQualityReport{
+			TenantID: 1, KnowledgeID: kid, KnowledgeBaseID: kbid,
+			Status: types.QualityStatusPass, CheckedAt: at,
+		}))
+	}
+
+	rows, err := repo.ListByKB(ctx, kbid, types.QualityReportFilter{})
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.True(t, rows[0].CheckedAt.After(rows[1].CheckedAt) || rows[0].CheckedAt.Equal(rows[1].CheckedAt))
+	assert.True(t, rows[1].CheckedAt.After(rows[2].CheckedAt) || rows[1].CheckedAt.Equal(rows[2].CheckedAt))
+	assert.Equal(t, checkedAts[2].UTC().Truncate(time.Second), rows[0].CheckedAt.UTC().Truncate(time.Second))
+	assert.Equal(t, checkedAts[0].UTC().Truncate(time.Second), rows[2].CheckedAt.UTC().Truncate(time.Second))
+}
+
 func TestQualityRepoCountByStatus(t *testing.T) {
 	db := setupQualityTestDB(t)
 	repo := NewKnowledgeQualityRepository(db)

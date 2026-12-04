@@ -105,6 +105,7 @@ func (r *knowledgeQualityRepository) ListByKB(
 	if len(filter.Status) > 0 {
 		q = q.Where("status IN ?", filter.Status)
 	}
+	q = q.Order("checked_at DESC")
 	if filter.Limit > 0 {
 		q = q.Limit(filter.Limit)
 	}

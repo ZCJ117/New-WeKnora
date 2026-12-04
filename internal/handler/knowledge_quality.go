@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -11,6 +12,10 @@ import (
 
 // GetKnowledgeQuality returns the current quality report for one document.
 func (h *KnowledgeHandler) GetKnowledgeQuality(c *gin.Context) {
+	if h.qualityService == nil {
+		_ = c.Error(apperrors.NewServiceUnavailableError("quality service unavailable"))
+		return
+	}
 	ctx := c.Request.Context()
 	id := c.Param("id")
 	report, err := h.qualityService.GetKnowledgeQuality(ctx, id)
@@ -24,6 +29,10 @@ func (h *KnowledgeHandler) GetKnowledgeQuality(c *gin.Context) {
 
 // RecheckKnowledgeQuality enqueues a fresh evaluation for one document.
 func (h *KnowledgeHandler) RecheckKnowledgeQuality(c *gin.Context) {
+	if h.qualityService == nil {
+		_ = c.Error(apperrors.NewServiceUnavailableError("quality service unavailable"))
+		return
+	}
 	ctx := c.Request.Context()
 	id := c.Param("id")
 	if err := h.qualityService.RecheckKnowledgeQuality(ctx, id); err != nil {
@@ -36,6 +45,10 @@ func (h *KnowledgeHandler) RecheckKnowledgeQuality(c *gin.Context) {
 
 // GetKnowledgeBaseQualityOverview returns the KB governance summary.
 func (h *KnowledgeHandler) GetKnowledgeBaseQualityOverview(c *gin.Context) {
+	if h.qualityService == nil {
+		_ = c.Error(apperrors.NewServiceUnavailableError("quality service unavailable"))
+		return
+	}
 	ctx := c.Request.Context()
 	kbID := c.Param("id")
 	overview, err := h.qualityService.GetKnowledgeBaseQualityOverview(ctx, kbID)
@@ -49,10 +62,20 @@ func (h *KnowledgeHandler) GetKnowledgeBaseQualityOverview(c *gin.Context) {
 
 // ListKnowledgeQualityReports lists per-document reports for a KB.
 func (h *KnowledgeHandler) ListKnowledgeQualityReports(c *gin.Context) {
+	if h.qualityService == nil {
+		_ = c.Error(apperrors.NewServiceUnavailableError("quality service unavailable"))
+		return
+	}
 	ctx := c.Request.Context()
 	kbID := c.Param("id")
 	filter := types.QualityReportFilter{
 		Status: parseCommaSeparatedQualityStatuses(c.Query("status")),
+	}
+	if offset, err := strconv.Atoi(c.Query("offset")); err == nil {
+		filter.Offset = offset
+	}
+	if limit, err := strconv.Atoi(c.Query("limit")); err == nil {
+		filter.Limit = limit
 	}
 	reports, err := h.qualityService.ListQualityReports(ctx, kbID, filter)
 	if err != nil {
@@ -65,6 +88,10 @@ func (h *KnowledgeHandler) ListKnowledgeQualityReports(c *gin.Context) {
 
 // RecheckKnowledgeBaseQuality enqueues batch evaluation for a KB.
 func (h *KnowledgeHandler) RecheckKnowledgeBaseQuality(c *gin.Context) {
+	if h.qualityService == nil {
+		_ = c.Error(apperrors.NewServiceUnavailableError("quality service unavailable"))
+		return
+	}
 	ctx := c.Request.Context()
 	kbID := c.Param("id")
 	var body struct {
