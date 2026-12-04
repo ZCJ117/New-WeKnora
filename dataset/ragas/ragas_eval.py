@@ -233,12 +233,24 @@ def cmd_gen():
     print(df[["user_input", "reference"]].to_string(max_colwidth=60))
 
 
-def ask_one(s, session_id, kb_id, question, clean=True):
-    """调 knowledge-chat，解析 SSE：answer 事件=答案增量，references 事件=检索到的块"""
+def agent_request_body(agent_id, kb_id, question):
+    return {
+        "query": question,
+        "knowledge_base_ids": [kb_id],
+        "agent_enabled": True,
+        "agent_id": agent_id,
+    }
+
+
+def ask_one(s, session_id, kb_id, question, clean=True, agent_id=None):
+    """Call knowledge-chat or agent-chat and parse the SSE answer/references."""
     answer_parts, contexts = [], []
-    with s.post(f"{BASE}/knowledge-chat/{session_id}",
-                json={"query": question, "knowledge_base_ids": [kb_id]},
-                stream=True, timeout=600) as resp:
+    url = f"{BASE}/knowledge-chat/{session_id}"
+    payload = {"query": question, "knowledge_base_ids": [kb_id]}
+    if agent_id:
+        url = f"{BASE}/agent-chat/{session_id}"
+        payload = agent_request_body(agent_id, kb_id, question)
+    with s.post(url, json=payload, stream=True, timeout=600) as resp:
         resp.raise_for_status()
         for raw in resp.iter_lines():
             line = raw.decode("utf-8", errors="ignore")
@@ -252,7 +264,8 @@ def ask_one(s, session_id, kb_id, question, clean=True):
             if t == "answer":
                 answer_parts.append(ev.get("content", ""))
             elif t == "references":
-                for ref in ev.get("knowledge_references") or []:
+                refs = ev.get("knowledge_references") or ev.get("references") or []
+                for ref in refs:
                     contexts.append(ref.get("content", ""))
             elif t == "complete":
                 break
@@ -273,10 +286,14 @@ def cmd_ask():
     r.raise_for_status()
     session_id = r.json()["data"]["id"]
 
+    agent_id = os.environ.get("WEKNORA_AGENT_ID", "").strip()
+    if agent_id:
+        print(f"agent mode: {agent_id}")
+
     results = []
     for i, it in enumerate(items, 1):
         q = it["user_input"]
-        answer, contexts = ask_one(s, session_id, kb["id"], q)
+        answer, contexts = ask_one(s, session_id, kb["id"], q, agent_id=agent_id)
         results.append({"user_input": q, "response": answer,
                         "retrieved_contexts": contexts,
                         "reference": it.get("reference", "")})

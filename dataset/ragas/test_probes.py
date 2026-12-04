@@ -51,5 +51,14 @@ class EvaluateAssertionsTest(unittest.TestCase):
         self.assertTrue(manual)
 
 
+def test_agent_request_body_contains_agent_id():
+    from ragas_eval import agent_request_body
+    body = agent_request_body("deep-agent", "kb-1", "question")
+    assert body["agent_id"] == "deep-agent"
+    assert body["agent_enabled"] is True
+    assert body["knowledge_base_ids"] == ["kb-1"]
+    assert body["query"] == "question"
+
+
 if __name__ == "__main__":
     unittest.main()

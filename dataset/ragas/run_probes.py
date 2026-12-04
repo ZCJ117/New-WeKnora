@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Run the 5 regression probes against a live WeKnora instance.
 
-Usage: python run_probes.py [--tag baseline]
+Usage: python run_probes.py [--tag baseline] [--agent-id ID] [--probes file.jsonl]
 Exit code 1 when any probe fails.
 """
 
@@ -53,10 +53,12 @@ def evaluate_assertions(raw_answer, contexts, assertions):
 
 def main():
     parser = argparse.ArgumentParser(description="WeKnora regression probes")
-    parser.add_argument("--tag", default="", help="output suffix, e.g. baseline/p0/p1")
+    parser.add_argument("--tag", default="", help="output suffix, e.g. baseline/deep/smart")
+    parser.add_argument("--agent-id", default="", help="run probes through agent-chat with this agent")
+    parser.add_argument("--probes", default="regression_probes.jsonl", help="probe JSONL path")
     args = parser.parse_args()
 
-    with open("regression_probes.jsonl", encoding="utf-8") as f:
+    with open(args.probes, encoding="utf-8") as f:
         probes = [json.loads(line) for line in f if line.strip()]
 
     s = login()
@@ -70,10 +72,12 @@ def main():
     rows = []
     for probe in probes:
         question = probe["user_input"]
-        raw_answer, contexts = ask_one(s, session_id, kb["id"], question, clean=False)
+        raw_answer, contexts = ask_one(
+            s, session_id, kb["id"], question, clean=False, agent_id=args.agent_id or None)
         if probe.get("follow_up"):
             raw_answer, contexts = ask_one(
-                s, session_id, kb["id"], probe["follow_up"], clean=False)
+                s, session_id, kb["id"], probe["follow_up"], clean=False,
+                agent_id=args.agent_id or None)
         failures, manual = evaluate_assertions(raw_answer, contexts, probe["assertions"])
         status = "FAIL" if failures else ("MANUAL" if manual else "PASS")
         if failures:
