@@ -143,16 +143,19 @@ let requestSeq = 0;
 const distribution = computed(() => {
   const o = overview.value;
   if (!o) return [];
-  return [
+  const segs = [
     { status: 'pass', count: o.pass, color: 'var(--td-success-color)' },
     { status: 'warn', count: o.warn, color: 'var(--td-warning-color)' },
     { status: 'fail', count: o.fail, color: 'var(--td-error-color)' },
-  ]
-    .filter((s) => s.count > 0)
-    .map((s) => ({
-      ...s,
-      label: t(`knowledgeBase.quality.status.${s.status}`),
-    }));
+  ].filter((s) => s.count > 0);
+  // Unchecked docs (not yet evaluated) still belong in the bar's proportions.
+  if (o.unchecked > 0) {
+    segs.push({ status: 'unchecked', count: o.unchecked, color: 'var(--td-component-stroke)' });
+  }
+  return segs.map((s) => ({
+    ...s,
+    label: t(`knowledgeBase.quality.status.${s.status}`),
+  }));
 });
 
 const maxIssueCount = computed(() =>

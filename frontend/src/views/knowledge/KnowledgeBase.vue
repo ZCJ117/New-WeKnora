@@ -2601,7 +2601,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
             <div class="kb-title-actions">
               <KBInfoPopover v-if="kbInfo && !authStore.isLiteMode" :kb-info="kbInfo"
                 :supported-file-types="[...supportedFileTypes]" />
-              <t-tooltip v-if="canManage" :content="$t('knowledgeBase.quality.overview')" placement="top">
+              <t-tooltip v-if="!authStore.isLiteMode" :content="$t('knowledgeBase.quality.overview')" placement="top">
                 <button type="button" class="kb-settings-button" :aria-label="$t('knowledgeBase.quality.overview')" :disabled="!kbId" @click="qualityOverviewVisible = true">
                   <t-icon name="check-circle" size="16px" />
                 </button>

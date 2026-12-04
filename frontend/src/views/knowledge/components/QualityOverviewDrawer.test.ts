@@ -147,7 +147,7 @@ test('状态分布按计数过滤并带本地化标签', async t => {
   const f = await drawerFixture(t, { visible: true })
   await f.resolveOverview(overview({ pass: 0, warn: 2, fail: 1 }))
   const dist = plain(f.vm.distribution)
-  assert.deepEqual(dist.map((s: any) => s.status), ['warn', 'fail'])
+  assert.deepEqual(dist.map((s: any) => s.status), ['warn', 'fail', 'unchecked'])
   assert.ok(dist[0].label.startsWith('knowledgeBase.quality.status.'))
 })
 

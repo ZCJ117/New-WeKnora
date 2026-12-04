@@ -59,3 +59,29 @@ test('Wiki auto-generation setting defaults on, loads from the KB, and is submit
   assert.match(source, /knowledgeEditor\.wiki\.autoGenerateLabel/)
   assert.match(source, /knowledgeEditor\.wiki\.autoGenerateTip/)
 })
+
+test('quality settings load resolved defaults from the KB', () => {
+  // quality_config is nil/partial on KBs that never set it, so the edit load
+  // path must run it through resolveQualityConfig instead of reading it raw.
+  assert.match(source, /qualityConfig: \(\(\) => \{/)
+  assert.match(source, /resolveQualityConfig\(\(kb as any\)\.quality_config\)/)
+  assert.match(source, /enabled: qc\.enabled/)
+  assert.match(source, /gateMode: qc\.gate_mode/)
+  assert.match(source, /requiredMetadata: qc\.required_metadata/)
+  assert.match(source, /requiredSectionsJson:/)
+  // Create mode seeds the backend defaults.
+  assert.match(source, /enabled: true/)
+  assert.match(source, /gateMode: 'advisory'/)
+})
+
+test('quality settings save the full quality_config object', () => {
+  // The backend replaces the whole quality_config when non-nil, so the submit
+  // payload must always carry all four fields (replace-wholesale carry-forward).
+  assert.match(source, /data\.quality_config = \{/)
+  assert.match(source, /enabled: formData\.value\.qualityConfig\?\.enabled \?\? true/)
+  assert.match(source, /gate_mode: formData\.value\.qualityConfig\?\.gateMode \|\| 'advisory'/)
+  assert.match(source, /required_metadata: formData\.value\.qualityConfig\?\.requiredMetadata \|\| \[\]/)
+  assert.match(source, /required_sections: parseQualitySections\(/)
+  // Edit mode forwards it into the update payload.
+  assert.match(source, /updateConfig\.quality_config = data\.quality_config/)
+})
