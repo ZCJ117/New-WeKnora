@@ -86,7 +86,7 @@ type PatchAgentRequest struct {
 	// What the agent is for
 	Description *string `json:"description" extensions:"x-agent"`
 	// Running mode: quick-answer is RAG; smart-reasoning calls tools, MCP and skills
-	AgentMode *string `json:"agent_mode" enums:"quick-answer,smart-reasoning" extensions:"x-agent"`
+	AgentMode *string `json:"agent_mode" enums:"quick-answer,smart-reasoning,deep-retrieval" extensions:"x-agent"`
 	// The whole system prompt
 	SystemPrompt *string `json:"system_prompt" extensions:"x-agent,x-agent-max-bytes=32000"`
 	// Chat model the agent answers with
@@ -182,7 +182,7 @@ func validAgentMode(mode *string) bool {
 		return true
 	}
 	switch strings.TrimSpace(*mode) {
-	case types.AgentModeQuickAnswer, types.AgentModeSmartReasoning:
+	case types.AgentModeQuickAnswer, types.AgentModeSmartReasoning, types.AgentModeDeepRetrieval:
 		return true
 	}
 	return false
@@ -235,6 +235,10 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		logger.Error(ctx, "Failed to parse request parameters", err)
 		c.Error(errors.NewBadRequestError("Invalid request parameters").WithDetails(err.Error()))
+		return
+	}
+	if req.Config.AgentMode != "" && !validAgentMode(&req.Config.AgentMode) {
+		_ = c.Error(errors.NewBadRequestError("agent_mode must be quick-answer, smart-reasoning or deep-retrieval"))
 		return
 	}
 	if err := authorizeAgentKnowledgeScope(ctx, req.Config); err != nil {
@@ -521,6 +525,10 @@ func (h *CustomAgentHandler) UpdateAgent(c *gin.Context) {
 		c.Error(errors.NewBadRequestError("Invalid request parameters").WithDetails(err.Error()))
 		return
 	}
+	if req.Config.AgentMode != "" && !validAgentMode(&req.Config.AgentMode) {
+		_ = c.Error(errors.NewBadRequestError("agent_mode must be quick-answer, smart-reasoning or deep-retrieval"))
+		return
+	}
 	h.saveAgentUpdate(c, id, req)
 }
 
@@ -560,7 +568,7 @@ func (h *CustomAgentHandler) PatchAgent(c *gin.Context) {
 		return
 	}
 	if !validAgentMode(patch.AgentMode) {
-		_ = c.Error(errors.NewBadRequestError("agent_mode must be quick-answer or smart-reasoning"))
+		_ = c.Error(errors.NewBadRequestError("agent_mode must be quick-answer, smart-reasoning or deep-retrieval"))
 		return
 	}
 	if !validSelectionMode(patch.KBSelectionMode) || !validSelectionMode(patch.MCPSelectionMode) ||

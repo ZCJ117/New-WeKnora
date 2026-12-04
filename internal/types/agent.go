@@ -43,6 +43,82 @@ const DefaultAgentMaxCompletionTokens = 24576
 // DefaultQuickAnswerMaxCompletionTokens is the RAG answer budget.
 const DefaultQuickAnswerMaxCompletionTokens = 2048
 
+// DefaultDeepRetrievalMaxIterations is the outer ReAct cap for Deep mode when
+// the agent did not choose one. Deep keeps its own retrieval budget separate.
+const DefaultDeepRetrievalMaxIterations = 12
+
+// DeepRetrievalConfig is shared by persisted CustomAgentConfig and the runtime
+// AgentConfig. Zero values are filled by NormalizeDeepRetrievalConfig.
+type DeepRetrievalConfig struct {
+	MaxRetrievalRounds  int     `json:"max_retrieval_rounds,omitempty"`
+	MaxRetrievalCalls   int     `json:"max_retrieval_calls,omitempty"`
+	RetrievalTimeoutSec int     `json:"retrieval_timeout_sec,omitempty"`
+	MinEvidenceScore    float64 `json:"min_evidence_score,omitempty"`
+	StaleRounds         int     `json:"stale_rounds,omitempty"`
+	MaxGateRetries      int     `json:"max_gate_retries,omitempty"`
+}
+
+// DefaultDeepRetrievalConfig returns the spec defaults.
+func DefaultDeepRetrievalConfig() DeepRetrievalConfig {
+	return DeepRetrievalConfig{
+		MaxRetrievalRounds:  4,
+		MaxRetrievalCalls:   10,
+		RetrievalTimeoutSec: 45,
+		MinEvidenceScore:    0.3,
+		StaleRounds:         2,
+		MaxGateRetries:      1,
+	}
+}
+
+// NormalizeDeepRetrievalConfig fills zero values and clamps negatives/out-of-range
+// values to the defaults. A nil input returns the defaults; callers that need
+// "nil means disabled" must check the mode before calling this.
+func NormalizeDeepRetrievalConfig(in *DeepRetrievalConfig) *DeepRetrievalConfig {
+	out := DefaultDeepRetrievalConfig()
+	if in != nil {
+		out = *in
+	}
+	if out.MaxRetrievalRounds <= 0 {
+		out.MaxRetrievalRounds = 4
+	}
+	if out.MaxRetrievalCalls <= 0 {
+		out.MaxRetrievalCalls = 10
+	}
+	if out.RetrievalTimeoutSec <= 0 {
+		out.RetrievalTimeoutSec = 45
+	}
+	if out.MinEvidenceScore <= 0 || out.MinEvidenceScore > 1 {
+		out.MinEvidenceScore = 0.3
+	}
+	if out.StaleRounds <= 0 {
+		out.StaleRounds = 2
+	}
+	if out.MaxGateRetries <= 0 {
+		out.MaxGateRetries = 1
+	}
+	return &out
+}
+
+// DeepRetrievalTools returns a copy of the fixed Deep tool subset.
+func DeepRetrievalTools() []string {
+	return []string{"search_knowledge", "read_document", "list_documents", "ask_user"}
+}
+
+// DeepRetrievalMeta is the structured evidence summary a retrieval tool
+// publishes under ToolResult.Data["retrieval_meta"]. The controller never
+// parses Output. (Named to avoid colliding with the rerank diagnostic
+// envelope RetrievalMeta in rerank.go.)
+type DeepRetrievalMeta struct {
+	Kind        string   `json:"kind"`
+	Query       string   `json:"query,omitempty"`
+	Mode        string   `json:"mode,omitempty"`
+	ResultCount int      `json:"result_count"`
+	TopScore    float64  `json:"top_score,omitempty"`
+	ChunkIDs    []string `json:"chunk_ids,omitempty"`
+	DocID       string   `json:"doc_id,omitempty"`
+	Failed      bool     `json:"failed,omitempty"`
+}
+
 // NeedsSandboxWriteCompletionBudget reports whether this agent may register
 // write_sandbox_file / edit_sandbox_file. Those tools follow the bound
 // sandbox, not the allowed_tools checklist.
@@ -53,7 +129,7 @@ func NeedsSandboxWriteCompletionBudget(sandboxConfigID string) bool {
 // DefaultMaxCompletionTokens is the unset-config default for one agent:
 // quick-answer 2048, smart-reasoning 24576 with or without a sandbox.
 func DefaultMaxCompletionTokens(agentMode, sandboxConfigID string) int {
-	if agentMode == AgentModeSmartReasoning {
+	if agentMode == AgentModeSmartReasoning || agentMode == AgentModeDeepRetrieval {
 		if NeedsSandboxWriteCompletionBudget(sandboxConfigID) {
 			return DefaultAgentMaxCompletionTokens
 		}
@@ -103,12 +179,15 @@ type AgentConfig struct {
 	// MaxIterations caps ReAct rounds. Zero is unset (filled with a default);
 	// a negative value is unlimited — the loop runs until the model stops,
 	// the user cancels, or another guard fires. See UnlimitedMaxIterations.
-	MaxIterations  int      `json:"max_iterations"`
-	AllowedTools   []string `json:"allowed_tools"`           // List of allowed tool names
-	Temperature    float64  `json:"temperature"`             // LLM temperature for agent
-	KnowledgeBases []string `json:"knowledge_bases"`         // Accessible knowledge base IDs
-	KnowledgeIDs   []string `json:"knowledge_ids"`           // Accessible knowledge IDs (individual documents)
-	SystemPrompt   string   `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
+	MaxIterations int      `json:"max_iterations"`
+	AllowedTools  []string `json:"allowed_tools"` // List of allowed tool names
+	// DeepRetrieval is non-nil only for deep-retrieval runs. The engine builds
+	// its controller from this value; nil keeps smart-reasoning behavior.
+	DeepRetrieval  *DeepRetrievalConfig `json:"deep_retrieval,omitempty"`
+	Temperature    float64              `json:"temperature"`             // LLM temperature for agent
+	KnowledgeBases []string             `json:"knowledge_bases"`         // Accessible knowledge base IDs
+	KnowledgeIDs   []string             `json:"knowledge_ids"`           // Accessible knowledge IDs (individual documents)
+	SystemPrompt   string               `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
 	// Deprecated: Use SystemPrompt instead. Kept for backward compatibility during migration.
 	SystemPromptWebEnabled  string        `json:"system_prompt_web_enabled,omitempty"`  // Deprecated: Custom prompt when web search is enabled
 	SystemPromptWebDisabled string        `json:"system_prompt_web_disabled,omitempty"` // Deprecated: Custom prompt when web search is disabled

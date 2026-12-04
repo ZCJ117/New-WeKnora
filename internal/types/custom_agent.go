@@ -73,6 +73,8 @@ const (
 	AgentModeQuickAnswer = "quick-answer"
 	// AgentModeSmartReasoning is the ReAct mode for multi-step reasoning
 	AgentModeSmartReasoning = "smart-reasoning"
+	// AgentModeDeepRetrieval is the ReAct mode with enforced multi-round retrieval.
+	AgentModeDeepRetrieval = "deep-retrieval"
 )
 
 // AgentType constants for Smart-Reasoning agent presets.
@@ -158,6 +160,9 @@ type CustomAgentConfig struct {
 	// ===== Basic Settings =====
 	// Agent mode: "quick-answer" for RAG mode, "smart-reasoning" for ReAct agent mode
 	AgentMode string `yaml:"agent_mode" json:"agent_mode" extensions:"x-agent"`
+	// DeepRetrieval configures deep-retrieval mode. Nil means the mode is not
+	// Deep even if AgentMode is set incorrectly.
+	DeepRetrieval *DeepRetrievalConfig `yaml:"deep_retrieval,omitempty" json:"deep_retrieval,omitempty" extensions:"x-agent,x-agent-detail"`
 	// AgentType is a preset category under smart-reasoning mode that pre-fills
 	// system prompt, allowed tools and recommended KB compatibility.
 	// Valid values: "rag-qa", "wiki-qa", "hybrid-rag-wiki", "custom".
@@ -610,7 +615,11 @@ func (a *CustomAgent) EnsureDefaults() {
 		a.Config.Temperature = 0.7
 	}
 	if a.Config.MaxIterations == 0 {
-		a.Config.MaxIterations = 10
+		if a.Config.AgentMode == AgentModeDeepRetrieval {
+			a.Config.MaxIterations = DefaultDeepRetrievalMaxIterations
+		} else {
+			a.Config.MaxIterations = 10
+		}
 	}
 	if a.Config.MaxIterations < 0 {
 		a.Config.MaxIterations = UnlimitedMaxIterations
@@ -641,9 +650,12 @@ func (a *CustomAgent) EnsureDefaults() {
 	// MaxCompletionTokens 0 means "use DefaultMaxCompletionTokens at call
 	// time". Do not materialize a number here — that would make the editor
 	// treat a chosen default as a custom cap.
-	// Agent mode should always enable multi-turn conversation
-	if a.Config.AgentMode == AgentModeSmartReasoning {
+	// Agent mode should always enable multi-turn conversation.
+	if a.Config.AgentMode == AgentModeSmartReasoning || a.Config.AgentMode == AgentModeDeepRetrieval {
 		a.Config.MultiTurnEnabled = true
+	}
+	if a.Config.AgentMode == AgentModeDeepRetrieval {
+		a.Config.DeepRetrieval = NormalizeDeepRetrievalConfig(a.Config.DeepRetrieval)
 	}
 	// Keep the legacy boolean consistent with the graded level. ReasoningEffort
 	// wins wherever both are read (api.Options.Reasoning), but everything that
@@ -676,7 +688,8 @@ func (a *CustomAgent) EnsureDefaults() {
 
 // IsAgentMode returns true if this agent uses ReAct agent mode
 func (a *CustomAgent) IsAgentMode() bool {
-	return a.Config.AgentMode == AgentModeSmartReasoning
+	return a.Config.AgentMode == AgentModeSmartReasoning ||
+		a.Config.AgentMode == AgentModeDeepRetrieval
 }
 
 // SuggestedQuestion 推荐问题
