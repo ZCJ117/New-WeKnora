@@ -3,7 +3,6 @@ package types
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"time"
 )
 
@@ -114,7 +113,7 @@ func (o *Outline) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner.
 func (o *Outline) Scan(value interface{}) error {
-	return scanQualityJSON(value, o)
+	return scanJSONColumn(value, o, "quality snapshot")
 }
 
 // Issue is one problem found by the rule engine.
@@ -142,7 +141,7 @@ func (l IssueList) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner.
 func (l *IssueList) Scan(value interface{}) error {
-	return scanQualityJSON(value, l)
+	return scanJSONColumn(value, l, "quality issues")
 }
 
 // Report is the pure engine output (no IDs or timestamps).
@@ -234,23 +233,4 @@ func (c KnowledgeQualityConfig) Value() (driver.Value, error) { return json.Mars
 // Scan implements sql.Scanner.
 func (c *KnowledgeQualityConfig) Scan(value interface{}) error {
 	return scanJSONColumn(value, c, "knowledge quality config")
-}
-
-func scanQualityJSON(value interface{}, target interface{}) error {
-	if value == nil {
-		return nil
-	}
-	var b []byte
-	switch v := value.(type) {
-	case []byte:
-		b = v
-	case string:
-		b = []byte(v)
-	default:
-		return errors.New("unsupported quality JSON column type")
-	}
-	if len(b) == 0 {
-		return nil
-	}
-	return json.Unmarshal(b, target)
 }

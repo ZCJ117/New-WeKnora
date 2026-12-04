@@ -35,6 +35,8 @@ func TestKnowledgeQualityConfigValueScan(t *testing.T) {
 
 	var restored KnowledgeQualityConfig
 	require.NoError(t, restored.Scan(v))
+	require.NotNil(t, restored.Enabled, "Enabled must survive the round-trip")
+	assert.Equal(t, *original.Enabled, *restored.Enabled)
 	assert.Equal(t, original.GateMode, restored.GateMode)
 	assert.Equal(t, original.RequiredMetadata, restored.RequiredMetadata)
 	assert.Equal(t, original.RequiredSections, restored.RequiredSections)
@@ -74,6 +76,7 @@ func TestKnowledgeQualityReportJSONShape(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &decoded))
 	assert.Equal(t, "fail", decoded["status"])
 	assert.Equal(t, "k1", decoded["knowledge_id"])
+	assert.NotContains(t, decoded, "snapshot")
 	issues, ok := decoded["issues"].([]any)
 	require.True(t, ok, "issues must serialize as a JSON array")
 	assert.Len(t, issues, 1)
