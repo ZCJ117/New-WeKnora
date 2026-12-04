@@ -376,3 +376,17 @@ func customMetadataString(meta types.JSON, key string) string {
 	}
 	return ""
 }
+
+// customMetadataTypeChanged reports whether the `type` key differs between two
+// CustomMetadata blobs (nil/empty new means "no change").
+func customMetadataTypeChanged(oldMeta, newMeta types.JSON) bool {
+	if len(newMeta) == 0 {
+		return false
+	}
+	return customMetadataString(oldMeta, "type") != customMetadataString(newMeta, "type")
+}
+
+// CustomMetadataTypeChanged is the exported wrapper for handler use.
+func CustomMetadataTypeChanged(oldMeta, newMeta types.JSON) bool {
+	return customMetadataTypeChanged(oldMeta, newMeta)
+}

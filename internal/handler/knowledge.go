@@ -2445,6 +2445,13 @@ func (h *KnowledgeHandler) UpdateKnowledge(c *gin.Context) {
 		c.Error(errors.NewBadRequestError(err.Error()))
 		return
 	}
+	// Snapshot the old metadata before the update so we can detect a type change.
+	var oldCustomMetadata types.JSON
+	if h.qualityService != nil && len(req.CustomMetadata) > 0 {
+		if old, gerr := h.kgService.GetKnowledgeByID(effCtx, id); gerr == nil && old != nil {
+			oldCustomMetadata = old.CustomMetadata
+		}
+	}
 	knowledge := types.Knowledge{ID: id, CustomMetadata: types.JSON(req.CustomMetadata)}
 	if req.Title != nil {
 		knowledge.Title = *req.Title
@@ -2482,6 +2489,14 @@ func (h *KnowledgeHandler) UpdateKnowledge(c *gin.Context) {
 	updated, getErr := h.kgService.GetKnowledgeByID(effCtx, id)
 	if getErr != nil {
 		logger.Warnf(ctx, "Knowledge updated but failed to reload status for %s: %v", id, getErr)
+	}
+
+	// If the user changed custom_metadata.type, re-evaluate quality (no reparse).
+	if h.qualityService != nil && len(req.CustomMetadata) > 0 &&
+		service.CustomMetadataTypeChanged(oldCustomMetadata, types.JSON(req.CustomMetadata)) {
+		if err := h.qualityService.RecheckKnowledgeQuality(effCtx, id); err != nil {
+			logger.Warnf(ctx, "enqueue quality recheck after type change failed: %v", err)
+		}
 	}
 
 	logger.Infof(ctx, "Knowledge updated successfully, knowledge ID: %s", id)
