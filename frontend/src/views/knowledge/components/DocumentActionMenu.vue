@@ -27,6 +27,7 @@ const emit = defineEmits<{
   (e: 'move'): void;
   (e: 'move-folder'): void;
   (e: 'lifecycle'): void;
+  (e: 'quality'): void;
   (e: 'batch-manage'): void;
   (e: 'delete'): void;
 }>();
@@ -104,6 +105,12 @@ const fileName = computed(() => props.item.file_name || props.item.title || prop
   <div v-if="canMutateKnowledge" class="doc-action-menu-item" @click.stop="emit('lifecycle')">
     <t-icon class="icon" name="time" />
     <span>{{ $t('knowledgeBase.lifecycle.editTitle') }}</span>
+  </div>
+
+  <!-- 质量报告 -->
+  <div v-if="canMutateKnowledge" class="doc-action-menu-item" @click.stop="emit('quality')">
+    <t-icon class="icon" name="check-circle" />
+    <span>{{ $t('knowledgeBase.quality.viewReport') }}</span>
   </div>
 
   <!-- 移动到其他知识库 -->

@@ -9,6 +9,7 @@ import FolderPickerMenu, { type FolderOption } from './FolderPickerMenu.vue';
 import { shownStall } from '@/utils/knowledgeProcessingStall';
 import type { FolderEntry } from '../folderTree';
 import { lifecycleColor } from '@/utils/knowledgeLifecycle';
+import { qualityColor, qualityI18nKey, qualityVisible } from '@/utils/knowledgeQuality';
 import type { LifecycleStatus, QualityStatus } from '@/api/knowledge-base';
 
 interface Tag {
@@ -80,7 +81,7 @@ const emit = defineEmits<{
   (e: 'open', item: KnowledgeItem): void;
   (e: 'toggle-row', id: string, checked: boolean, shiftKey: boolean): void;
   (e: 'toggle-all', checked: boolean): void;
-  (e: 'action', action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle', item: KnowledgeItem): void;
+  (e: 'action', action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle' | 'quality', item: KnowledgeItem): void;
   (e: 'probe-trace', item: KnowledgeItem): void;
   (e: 'tags-changed', payload?: { deletedTagId?: string }): void;
   (e: 'open-folder', path: string): void;
@@ -266,7 +267,7 @@ const onFolderPicked = (item: KnowledgeItem, path: string) => {
   emit('move-to-folder', item, path);
 };
 
-const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle', item: KnowledgeItem) => {
+const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle' | 'quality', item: KnowledgeItem) => {
   // The folder picker opens inside this same popup, so keep the menu open.
   if (action === 'move-folder') {
     folderPickerItemId.value = item.id;
@@ -349,6 +350,15 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
                 style="margin-left: 8px; flex-shrink: 0;"
               >
                 {{ t(`knowledgeBase.lifecycle.${item.effective_lifecycle_status || item.lifecycle_status || 'active'}`) }}
+              </t-tag>
+              <t-tag
+                v-if="qualityVisible((item.quality_status || '') as QualityStatus)"
+                :theme="qualityColor((item.quality_status || '') as QualityStatus)"
+                size="small"
+                variant="light"
+                style="margin-left: 8px; flex-shrink: 0;"
+              >
+                {{ t(`knowledgeBase.quality.status.${qualityI18nKey((item.quality_status || '') as QualityStatus)}`) }}
               </t-tag>
             </div>
             <span class="row-file-meta">
@@ -445,6 +455,7 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
                   @move="handleAction('move', item)"
                   @move-folder="handleAction('move-folder', item)"
                   @lifecycle="handleAction('lifecycle', item)"
+                  @quality="handleAction('quality', item)"
                   @batch-manage="handleAction('batch-manage', item)"
                   @delete="handleAction('delete', item)"
                 />

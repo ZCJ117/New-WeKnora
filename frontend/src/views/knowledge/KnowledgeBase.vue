@@ -2448,6 +2448,14 @@ function openLifecycleDialog(item: KnowledgeCard) {
   lifecycleDialogVisible.value = true;
 }
 
+// Quality report drawer state. Task 15 mounts the real drawer and reuses these.
+const qualityDrawerVisible = ref(false);
+const qualityKnowledgeId = ref('');
+function openQualityReport(item: { id: string }) {
+  qualityKnowledgeId.value = item.id;
+  qualityDrawerVisible.value = true;
+}
+
 async function saveLifecycle() {
   const f = lifecycleForm.value;
   try {
@@ -2466,13 +2474,14 @@ async function saveLifecycle() {
 
 // Bridge card-view actions back to existing per-card handlers.
 const handleCardAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle' | 'quality',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
   if (action === 'download') return downloadKnowledge(item);
   if (action === 'edit') return handleManualEdit(idx, item);
   if (action === 'lifecycle') return openLifecycleDialog(item);
+  if (action === 'quality') { openQualityReport(item); return; }
   if (action === 'reparse') {
     if (isParseInFlight(item.parse_status)) return onReparseMenuClick(idx, item);
     return confirmRebuildKnowledge(idx, item);
@@ -2486,13 +2495,14 @@ const handleCardAction = (
 
 // Bridge list-view actions back to existing per-card handlers.
 const handleListAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'lifecycle' | 'quality',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
   if (action === 'download') return downloadKnowledge(item);
   if (action === 'edit') return handleManualEdit(idx, item);
   if (action === 'lifecycle') return openLifecycleDialog(item);
+  if (action === 'quality') { openQualityReport(item); return; }
   if (action === 'reparse') return confirmRebuildKnowledge(idx, item);
   if (action === 'cancel-parse') return confirmCancelParseKnowledge(item);
   if (action === 'move') return handleMoveKnowledge(item);

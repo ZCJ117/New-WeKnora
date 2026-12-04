@@ -11,6 +11,7 @@ import KnowledgeProcessingTimeline from '@/components/knowledge-processing-timel
 import { shownStall } from '@/utils/knowledgeProcessingStall';
 import type { FolderEntry } from '../folderTree';
 import { lifecycleColor, lifecycleI18nKey } from '@/utils/knowledgeLifecycle';
+import { qualityColor, qualityI18nKey, qualityVisible } from '@/utils/knowledgeQuality';
 import type { LifecycleStatus, QualityStatus } from '@/api/knowledge-base';
 
 interface KnowledgeCard {
@@ -82,7 +83,7 @@ const emit = defineEmits<{
   (e: 'open', item: KnowledgeCard): void;
   (e: 'toggle-checkbox', id: string, checked: boolean, ctx?: { e?: Event }): void;
   (e: 'menu-visible-change', visible: boolean, item: KnowledgeCard): void;
-  (e: 'action', action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'lifecycle', item: KnowledgeCard): void;
+  (e: 'action', action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'lifecycle' | 'quality', item: KnowledgeCard): void;
   (e: 'tags-changed', payload?: { deletedTagId?: string }): void;
   (e: 'open-folder', path: string): void;
   (e: 'move-to-folder', item: KnowledgeCard, folderPath: string): void;
@@ -330,7 +331,7 @@ const editTags = (item: KnowledgeCard) => {
 };
 
 // --- Action handlers ---
-const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'lifecycle', item: KnowledgeCard) => {
+const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'lifecycle' | 'quality', item: KnowledgeCard) => {
   // The folder picker opens inside this same popup, so keep the menu open.
   if (action === 'move-folder') {
     folderPickerItemId.value = item.id;
@@ -402,6 +403,15 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
           >
             {{ t(`knowledgeBase.lifecycle.${lifecycleI18nKey(lifecycleStatusOf(item))}`) }}
           </t-tag>
+          <t-tag
+            v-if="qualityVisible((item.quality_status || '') as QualityStatus)"
+            :theme="qualityColor((item.quality_status || '') as QualityStatus)"
+            size="small"
+            variant="light"
+            style="margin-left: 6px; flex-shrink: 0;"
+          >
+            {{ t(`knowledgeBase.quality.status.${qualityI18nKey((item.quality_status || '') as QualityStatus)}`) }}
+          </t-tag>
           <div v-if="(canEdit || canDownload) && batchMode" class="card-nav-check" @click.stop>
             <t-checkbox
               class="card-select-checkbox"
@@ -463,6 +473,7 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
                   @move="handleAction('move', item)"
                   @move-folder="handleAction('move-folder', item)"
                   @lifecycle="handleAction('lifecycle', item)"
+                  @quality="handleAction('quality', item)"
                   @batch-manage="handleAction('batch-manage', item)"
                   @delete="handleAction('delete', item)"
                 />
