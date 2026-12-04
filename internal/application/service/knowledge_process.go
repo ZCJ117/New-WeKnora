@@ -29,6 +29,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/asr"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
+	"github.com/Tencent/WeKnora/internal/quality"
 	"github.com/Tencent/WeKnora/internal/searchutil"
 	"github.com/Tencent/WeKnora/internal/sourceloc"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
@@ -228,6 +229,11 @@ type ProcessChunksOptions struct {
 	// child's ParentIndex references an entry in this slice.
 	ParentChunks []types.ParsedParentChunk
 	Metadata     map[string]string
+	// DocumentMarkdown is the full source Markdown at the moment of chunking.
+	// It is the ONLY place the full text exists for file/url docs (dropped
+	// after chunking), so quality snapshotting must read it here. Empty for
+	// passage imports, which have no document structure to assess.
+	DocumentMarkdown string
 }
 
 func imagesForMultimodal(images []docparser.StoredImage) []docparser.StoredImage {
@@ -668,6 +674,18 @@ func (s *knowledgeService) processChunks(ctx context.Context,
 	}
 
 	logger.Infof(ctx, "Cleanup completed, starting to process new chunks")
+
+	// Quality snapshot: capture structural facts while the full Markdown is
+	// still in hand (it is dropped after chunking for file/url docs). Failure
+	// is advisory only and never blocks ingestion.
+	if options.DocumentMarkdown != "" && qualityEnabled(kb) && s.qualityRepo != nil {
+		outline := quality.ParseOutline(options.DocumentMarkdown)
+		if err := s.qualityRepo.UpsertSnapshot(
+			ctx, knowledge.TenantID, knowledge.ID, knowledge.KnowledgeBaseID, outline, qualitySnapshotVersion,
+		); err != nil {
+			logger.Warnf(ctx, "quality snapshot upsert failed for %s: %v", knowledge.ID, err)
+		}
+	}
 
 	// ========== DocReader 解析结果日志 ==========
 	logger.Infof(ctx, "[DocReader] ========== 解析结果概览 ==========")
@@ -4520,6 +4538,7 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 
 	if convertResult != nil {
 		processOpts.Metadata = convertResult.Metadata
+		processOpts.DocumentMarkdown = convertResult.MarkdownContent
 	}
 
 	if eff.ChunkingConfig.EnableParentChild {
@@ -5202,6 +5221,18 @@ func runKnowledgeListReparseSubmissions(
 		"%w: batch reparse submitted %d item(s) and failed %d: %w",
 		asynq.SkipRetry, outcome.Submitted, outcome.Failed, errors.Join(failures...),
 	)
+}
+
+// qualitySnapshotVersion tags the outline structure; bump on schema changes.
+const qualitySnapshotVersion = 1
+
+// qualityEnabled reports whether quality evaluation is on for a KB (nil config
+// and nil Enabled both default to on).
+func qualityEnabled(kb *types.KnowledgeBase) bool {
+	if kb == nil {
+		return false
+	}
+	return kb.QualityConfig.IsEnabled()
 }
 
 // cutLogPreview keeps at most limit bytes of s for a log line, backing off to a

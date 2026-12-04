@@ -83,6 +83,7 @@ func newLiteTransferHarness(t *testing.T) *liteTransferHarness {
 		nil, // redisClient == nil
 		nil, // universalDocRepo == nil (no universal-doc injection in this test)
 		nil, nil, nil, nil, nil, nil, nil,
+		nil, // qualityRepo == nil (no quality evaluation in this transfer test)
 	)
 	require.NoError(t, err)
 

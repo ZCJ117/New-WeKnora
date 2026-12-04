@@ -1501,6 +1501,8 @@ func (s *knowledgeService) triggerManualProcessing(ctx context.Context,
 		}
 	}
 
+	opts.DocumentMarkdown = clean
+
 	if doSync {
 		return s.processChunks(ctx, kb, knowledge, parsed, opts)
 	}

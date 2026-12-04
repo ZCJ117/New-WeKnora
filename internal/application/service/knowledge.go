@@ -88,6 +88,7 @@ type knowledgeService struct {
 	// which has a no-op fallback. See knowledge_span_tracker.go.
 	spanTracker SpanTracker
 	audit       interfaces.AuditLogService
+	qualityRepo interfaces.KnowledgeQualityRepository
 
 	// In-memory transfer progress fallbacks for Lite / Desktop mode (no Redis)
 	memKBCloneProgress       sync.Map // taskID -> memProgressEntry[types.KBCloneProgress]
@@ -130,6 +131,7 @@ func NewKnowledgeService(
 	taskPendingRepo interfaces.TaskPendingOpsRepository,
 	spanTracker SpanTracker,
 	audit interfaces.AuditLogService,
+	qualityRepo interfaces.KnowledgeQualityRepository,
 ) (interfaces.KnowledgeService, error) {
 	return &knowledgeService{
 		config:           config,
@@ -160,6 +162,7 @@ func NewKnowledgeService(
 		taskPendingRepo:  taskPendingRepo,
 		spanTracker:      spanTracker,
 		audit:            audit,
+		qualityRepo:      qualityRepo,
 	}, nil
 }
 
