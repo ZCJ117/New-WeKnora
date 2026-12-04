@@ -2,6 +2,7 @@ package quality
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
@@ -33,6 +34,8 @@ sources: manual
 ---
 # 目标
 内容内容内容内容内容内容内容内容内容内容。
+## 适用范围
+内容内容内容内容内容内容内容内容内容内容。
 ## 前置条件
 内容内容内容内容内容内容内容内容内容内容。
 ## 操作步骤
@@ -42,8 +45,6 @@ sources: manual
 ## 故障处理
 内容内容内容内容内容内容内容内容内容内容。
 ## 相关文档
-内容内容内容内容内容内容内容内容内容内容。
-## 适用范围
 内容内容内容内容内容内容内容内容内容内容。
 `
 	outline := ParseOutline(md)
@@ -107,6 +108,154 @@ func TestScoreClamp(t *testing.T) {
 	// The brief printed 82 here, which is the value for (1 error + 1 warning)
 	// and contradicts both the formula it specifies and the design spec.
 	assert.Equal(t, 97, Score(0, 1))
+}
+
+// warnOutline is a generic document with no errors but at least one warning
+// (missing sources + missing owner both warn under the lenient metadata rules).
+func warnOutline() *types.Outline {
+	md := "---\ntype: explanation\ntitle: t\nstatus: active\n---\n# 笔记\n" + repeatRunes("内容", 120) + "。\n"
+	return ParseOutline(md)
+}
+
+func TestEvaluateWarnStateNeverFails(t *testing.T) {
+	r := Evaluate(warnOutline(), EvalInput{DocType: types.QualityDocTypeGeneric, FallbackTitle: "t", RulesetVersion: RulesetVersion})
+	require.Equal(t, 0, r.ErrorCount, "fixture should have zero errors")
+	require.Greater(t, r.WarningCount, 0, "fixture should have warnings")
+	assert.Equal(t, types.QualityStatusWarn, r.Status)
+	assert.NotEqual(t, types.QualityStatusFail, r.Status, "warnings must never produce fail")
+}
+
+func TestEvaluateRequiredSectionsOverride(t *testing.T) {
+	// Override keeps only 目标 + 操作步骤. A document with those two must not be
+	// asked for any default-template section (e.g. 相关文档), proving the override
+	// wins. Then remove 操作步骤 to prove the override section is required.
+	md := "---\ntype: how-to\ntitle: t\nowner: o\nstatus: active\nsources: s\n---\n# 目标\n内容内容内容内容内容内容内容内容内容内容。\n## 操作步骤\n内容内容内容内容内容内容内容内容内容内容。\n"
+	outline := ParseOutline(md)
+	in := EvalInput{
+		DocType:          types.QualityDocTypeHowTo,
+		FallbackTitle:    "t",
+		RulesetVersion:   RulesetVersion,
+		RequiredSections: map[string][]string{"how-to": {"目标", "操作步骤"}},
+	}
+	r := Evaluate(outline, in)
+	assert.NotContains(t, codes(r), "structure.missing_section", "override satisfied; default-only sections must not be required")
+
+	mdMissing := "---\ntype: how-to\ntitle: t\nowner: o\nstatus: active\nsources: s\n---\n# 目标\n内容内容内容内容内容内容内容内容内容内容。\n"
+	r2 := Evaluate(ParseOutline(mdMissing), in)
+	assert.Contains(t, codes(r2), "structure.missing_section", "section listed in override must be required")
+}
+
+func TestEvaluateRuleCoverage(t *testing.T) {
+	cases := []struct {
+		name string
+		md   string
+		in   EvalInput
+		code string
+	}{
+		{
+			name: "heading_skip",
+			md:   "# 一级\n内容内容内容内容内容内容内容内容内容内容。\n### 三级\n内容内容内容内容内容内容内容内容内容内容。\n",
+			code: "structure.heading_skip",
+		},
+		{
+			name: "empty_section",
+			md:   "# 空章节\n# 下一个\n内容内容内容内容内容内容内容内容内容内容。\n",
+			code: "structure.empty_section",
+		},
+		{
+			name: "unclosed_code_fence",
+			md:   "# 标题\n```go\nfmt.Println(\"x\")\n",
+			code: "structure.unclosed_code_fence",
+		},
+		{
+			name: "invalid_type",
+			md:   "---\ntype: bogus\ntitle: t\nowner: o\nstatus: active\nsources: s\n---\n# 标题\n内容内容内容内容内容内容内容内容内容内容。\n",
+			code: "metadata.invalid_type",
+		},
+		{
+			name: "empty_target",
+			md:   "# 标题\n[空](#)\n内容内容内容内容内容内容内容内容内容内容。\n",
+			code: "link.empty_target",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := tc.in
+			in.DocType = types.QualityDocTypeGeneric
+			in.FallbackTitle = "t"
+			in.RulesetVersion = RulesetVersion
+			r := Evaluate(ParseOutline(tc.md), in)
+			assert.Contains(t, codes(r), tc.code)
+		})
+	}
+}
+
+func TestEvaluateNoOwnerWarning(t *testing.T) {
+	md := "---\ntype: how-to\ntitle: t\nstatus: active\nsources: s\n---\n# 目标\n内容内容内容内容内容内容内容内容内容内容。\n"
+	r := Evaluate(ParseOutline(md), EvalInput{DocType: types.QualityDocTypeGeneric, FallbackTitle: "t", RulesetVersion: RulesetVersion})
+	assert.Contains(t, codes(r), "metadata.no_owner", "missing owner, not required -> warning")
+	iss := findIssue(r, "metadata.no_owner")
+	require.NotNil(t, iss)
+	assert.Equal(t, types.QualitySeverityWarning, iss.Severity)
+}
+
+func TestEvaluateOwnerRequiredIsError(t *testing.T) {
+	md := "---\ntype: how-to\ntitle: t\nstatus: active\nsources: s\n---\n# 目标\n内容内容内容内容内容内容内容内容内容内容。\n"
+	r := Evaluate(ParseOutline(md), EvalInput{
+		DocType: types.QualityDocTypeGeneric, FallbackTitle: "t", RulesetVersion: RulesetVersion,
+		RequiredMetadata: []string{"type", "title", "owner", "status"},
+	})
+	assert.NotContains(t, codes(r), "metadata.no_owner", "owner explicitly required -> no_owner must not fire")
+	iss := findIssue(r, "metadata.missing_required")
+	require.NotNil(t, iss)
+	assert.Equal(t, types.QualitySeverityError, iss.Severity)
+	assert.Equal(t, "缺少元数据：owner", iss.Message)
+}
+
+func TestEvaluateStale(t *testing.T) {
+	md := "---\ntype: how-to\ntitle: t\nowner: o\nstatus: active\nsources: s\nstale_after: 2020-01-01\n---\n# 目标\n内容内容内容内容内容内容内容内容内容内容。\n"
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	r := Evaluate(ParseOutline(md), EvalInput{DocType: types.QualityDocTypeGeneric, FallbackTitle: "t", RulesetVersion: RulesetVersion, Now: now})
+	assert.Contains(t, codes(r), "metadata.stale", "past stale_after + Now set -> warning")
+
+	// Zero Now disables the check entirely.
+	r2 := Evaluate(ParseOutline(md), EvalInput{DocType: types.QualityDocTypeGeneric, FallbackTitle: "t", RulesetVersion: RulesetVersion})
+	assert.NotContains(t, codes(r2), "metadata.stale", "zero Now must skip stale check")
+
+	// Not yet stale.
+	mdFuture := "---\ntype: how-to\ntitle: t\nowner: o\nstatus: active\nsources: s\nstale_after: 2030-01-01\n---\n# 目标\n内容内容内容内容内容内容内容内容内容内容。\n"
+	r3 := Evaluate(ParseOutline(mdFuture), EvalInput{DocType: types.QualityDocTypeGeneric, FallbackTitle: "t", RulesetVersion: RulesetVersion, Now: now})
+	assert.NotContains(t, codes(r3), "metadata.stale", "future stale_after -> no warning")
+}
+
+func TestEvaluateSectionOrder(t *testing.T) {
+	fm := "---\ntype: how-to\ntitle: t\nowner: o\nstatus: active\nsources: s\n---\n"
+	body := "内容内容内容内容内容内容内容内容内容内容。\n"
+	outOfOrder := fm + "# 操作步骤\n" + body + "## 目标\n" + body + "## 适用范围\n" + body + "## 前置条件\n" + body + "## 结果验证\n" + body + "## 故障处理\n" + body + "## 相关文档\n" + body
+	r := Evaluate(ParseOutline(outOfOrder), EvalInput{DocType: types.QualityDocTypeHowTo, FallbackTitle: "t", RulesetVersion: RulesetVersion})
+	assert.Contains(t, codes(r), "structure.section_order", "all sections present but out of order -> warning")
+	iss := findIssue(r, "structure.section_order")
+	require.NotNil(t, iss)
+	assert.Equal(t, types.QualitySeverityWarning, iss.Severity)
+
+	inOrder := fm + "# 目标\n" + body + "## 适用范围\n" + body + "## 前置条件\n" + body + "## 操作步骤\n" + body + "## 结果验证\n" + body + "## 故障处理\n" + body + "## 相关文档\n" + body
+	r2 := Evaluate(ParseOutline(inOrder), EvalInput{DocType: types.QualityDocTypeHowTo, FallbackTitle: "t", RulesetVersion: RulesetVersion})
+	assert.NotContains(t, codes(r2), "structure.section_order", "in order -> no warning")
+
+	// A missing required section must NOT produce section_order (missing_section handles it).
+	missing := fm + "# 目标\n" + body + "## 操作步骤\n" + body
+	r3 := Evaluate(ParseOutline(missing), EvalInput{DocType: types.QualityDocTypeHowTo, FallbackTitle: "t", RulesetVersion: RulesetVersion})
+	assert.NotContains(t, codes(r3), "structure.section_order")
+	assert.Contains(t, codes(r3), "structure.missing_section")
+}
+
+func findIssue(r *types.Report, code string) *types.Issue {
+	for i := range r.Issues {
+		if r.Issues[i].Code == code {
+			return &r.Issues[i]
+		}
+	}
+	return nil
 }
 
 func repeatRunes(s string, n int) string {

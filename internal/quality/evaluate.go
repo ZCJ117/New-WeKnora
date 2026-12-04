@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -16,6 +17,9 @@ type EvalInput struct {
 	RequiredMetadata []string            // KB override (nil = default set)
 	FallbackTitle    string              // Knowledge.Title, backs metadata.title
 	RulesetVersion   int
+	// Now drives the metadata.stale rule. A zero value disables the check
+	// entirely, keeping Evaluate pure and existing callers unaffected.
+	Now time.Time
 }
 
 var defaultRequiredMetadata = []string{"type", "title", "owner", "status"}
@@ -120,12 +124,33 @@ func evaluateStructure(outline *types.Outline, in EvalInput) []types.Issue {
 		for _, h := range outline.Headings {
 			headingTexts = append(headingTexts, h.Text)
 		}
+		allPresent := true
+		positions := make([]int, 0, len(required))
 		for _, req := range required {
-			if !sectionSatisfied(headingTexts, req) {
+			idx := sectionFirstMatch(headingTexts, req)
+			if idx < 0 {
+				allPresent = false
 				add(types.Issue{Code: "structure.missing_section", Severity: types.QualitySeverityError,
 					Category:   types.QualityCategoryStructure,
 					Message:    fmt.Sprintf("缺少必需章节：%s", req),
 					Suggestion: fmt.Sprintf("补充『%s』章节", req)})
+				continue
+			}
+			positions = append(positions, idx)
+		}
+		// Order check only when every required section is present; otherwise the
+		// missing_section errors above already explain the gap.
+		if allPresent {
+			outOfOrder := false
+			for i := 1; i < len(positions); i++ {
+				if positions[i] < positions[i-1] {
+					outOfOrder = true
+					break
+				}
+			}
+			if outOfOrder {
+				add(types.Issue{Code: "structure.section_order", Severity: types.QualitySeverityWarning,
+					Category: types.QualityCategoryStructure, Message: "必需章节顺序异常", Suggestion: "建议按模板顺序"})
 			}
 		}
 	}
@@ -141,6 +166,7 @@ func evaluateMetadata(outline *types.Outline, in EvalInput) []types.Issue {
 	var issues []types.Issue
 	fm := outline.Frontmatter
 	required := in.RequiredMetadata
+	kbOverride := len(required) > 0
 	if len(required) == 0 {
 		required = defaultRequiredMetadata
 	}
@@ -152,24 +178,36 @@ func evaluateMetadata(outline *types.Outline, in EvalInput) []types.Issue {
 		s, _ := v.(string)
 		return strings.TrimSpace(s) != ""
 	}
+	// Owner is handled separately: an explicit KB requirement is an error (the
+	// KB opted in), otherwise a missing owner is only a warning (metadata.no_owner).
+	ownerExplicitlyRequired := kbOverride && containsString(required, "owner")
 	for _, key := range required {
-		switch key {
-		case "title":
-			if !has("title") && strings.TrimSpace(in.FallbackTitle) != "" {
-				continue // Knowledge.Title backs the title requirement
-			}
-		case "owner", "status":
-			// Lenient: missing owner/status is a warning, not an error, unless
-			// the KB explicitly lists it in RequiredMetadata.
+		if key == "owner" {
+			continue
+		}
+		if key == "title" && !has("title") && strings.TrimSpace(in.FallbackTitle) != "" {
+			continue // Knowledge.Title backs the title requirement
 		}
 		if !has(key) {
+			// status is intentionally lenient (warning) so legacy docs don't all
+			// fail; other keys (type/title) are errors.
 			sev := types.QualitySeverityError
-			if key == "owner" || key == "status" {
+			if key == "status" {
 				sev = types.QualitySeverityWarning
 			}
 			issues = append(issues, types.Issue{Code: "metadata.missing_required", Severity: sev,
 				Category: types.QualityCategoryMetadata, Message: fmt.Sprintf("缺少元数据：%s", key),
 				Suggestion: fmt.Sprintf("补充 %s 元数据", key)})
+		}
+	}
+	if !has("owner") {
+		if ownerExplicitlyRequired {
+			issues = append(issues, types.Issue{Code: "metadata.missing_required", Severity: types.QualitySeverityError,
+				Category: types.QualityCategoryMetadata, Message: "缺少元数据：owner",
+				Suggestion: "补充 owner 元数据"})
+		} else {
+			issues = append(issues, types.Issue{Code: "metadata.no_owner", Severity: types.QualitySeverityWarning,
+				Category: types.QualityCategoryMetadata, Message: "未指定责任人", Suggestion: "指定责任人"})
 		}
 	}
 	if has("type") {
@@ -183,7 +221,45 @@ func evaluateMetadata(outline *types.Outline, in EvalInput) []types.Issue {
 		issues = append(issues, types.Issue{Code: "metadata.no_source", Severity: types.QualitySeverityWarning,
 			Category: types.QualityCategoryMetadata, Message: "未记录来源", Suggestion: "记录来源"})
 	}
+	if !in.Now.IsZero() {
+		if t, ok := staleAfterTime(fm); ok && in.Now.After(t) {
+			issues = append(issues, types.Issue{Code: "metadata.stale", Severity: types.QualitySeverityWarning,
+				Category: types.QualityCategoryMetadata, Message: "文档已过期", Suggestion: "复审文档"})
+		}
+	}
 	return issues
+}
+
+// staleAfterTime parses the frontmatter stale_after field. yaml.v3 resolves an
+// unquoted date to time.Time, while a quoted value stays a string, so both are
+// accepted; strings try "2006-01-02" first, then RFC3339. ok is false when the
+// field is absent or unparseable.
+func staleAfterTime(fm map[string]any) (time.Time, bool) {
+	switch v := fm["stale_after"].(type) {
+	case time.Time:
+		return v, true
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return time.Time{}, false
+		}
+		if t, err := time.Parse("2006-01-02", s); err == nil {
+			return t, true
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }
 
 func evaluateLinks(outline *types.Outline) []types.Issue {

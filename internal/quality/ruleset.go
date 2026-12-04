@@ -58,17 +58,23 @@ func requiredSectionsFor(docType string, override map[string][]string) []string 
 // sectionSatisfied reports whether any heading text matches the required
 // section (by synonym, containment, case-insensitive).
 func sectionSatisfied(headings []string, required string) bool {
+	return sectionFirstMatch(headings, required) >= 0
+}
+
+// sectionFirstMatch returns the index of the first heading that satisfies the
+// required section, or -1 when none matches.
+func sectionFirstMatch(headings []string, required string) int {
 	syns := sectionSynonyms[required]
 	if len(syns) == 0 {
 		syns = []string{required}
 	}
-	for _, h := range headings {
+	for i, h := range headings {
 		lh := strings.ToLower(strings.TrimSpace(h))
 		for _, syn := range syns {
 			if strings.Contains(lh, strings.ToLower(syn)) {
-				return true
+				return i
 			}
 		}
 	}
-	return false
+	return -1
 }
