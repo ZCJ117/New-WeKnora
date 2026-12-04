@@ -314,6 +314,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.KnowledgeBaseProfileService) interfaces.TaskHandler { return s },
 		dig.Name("knowledgeBaseProfile")))
 
+	must(container.Provide(service.NewKnowledgeQualityService))
+	must(container.Provide(func(s *service.KnowledgeQualityService) interfaces.TaskHandler { return s },
+		dig.Name("knowledgeQuality")))
+	must(container.Provide(func(s *service.KnowledgeQualityService) interfaces.KnowledgeQualityService { return s }))
+
 	must(container.Provide(service.NewMessageService))
 	must(container.Provide(service.NewMessageSuggestionService))
 	must(container.Provide(service.NewMCPServiceService))

@@ -412,3 +412,13 @@ type KnowledgeQualityRepository interface {
 	// DeleteByKnowledgeID soft-deletes the report for a knowledge.
 	DeleteByKnowledgeID(ctx context.Context, knowledgeID string) error
 }
+
+// KnowledgeQualityService is the API-facing quality service (report read,
+// recheck, KB overview and batch recheck).
+type KnowledgeQualityService interface {
+	GetKnowledgeQuality(ctx context.Context, knowledgeID string) (*types.KnowledgeQualityReport, error)
+	RecheckKnowledgeQuality(ctx context.Context, knowledgeID string) error
+	GetKnowledgeBaseQualityOverview(ctx context.Context, kbID string) (*types.KnowledgeBaseQualityOverview, error)
+	ListQualityReports(ctx context.Context, kbID string, filter types.QualityReportFilter) ([]*types.KnowledgeQualityReport, error)
+	RecheckKnowledgeBaseQuality(ctx context.Context, kbID string, ids []string) (int, error)
+}
