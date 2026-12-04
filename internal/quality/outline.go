@@ -27,7 +27,7 @@ var placeholderRegex = regexp.MustCompile(`(?i)\bTODO\b|\bTBD\b|待补充|待完
 func ParseOutline(md string) *types.Outline {
 	src := []byte(md)
 	li := buildLineIndex(src)
-	body, frontmatter, hasFM := splitFrontmatter(md)
+	body, bodyOffset, frontmatter, hasFM := splitFrontmatter(md)
 
 	outline := &types.Outline{
 		CharCount:      utf8.RuneCountInString(body),
@@ -45,6 +45,13 @@ func ParseOutline(md string) *types.Outline {
 		}
 		if h, ok := node.(*ast.Heading); ok {
 			off := firstTextOffset(h)
+			// goldmark parses the leading `---` ... `---` frontmatter delimiters
+			// as a setext H2 heading whose text is the joined YAML. Any heading
+			// that starts inside the frontmatter byte range is that phantom and
+			// must not count toward HeadingCount/MaxDepth/Headings/Sections.
+			if hasFM && off < bodyOffset {
+				return ast.WalkContinue, nil
+			}
 			idx := len(outline.Headings)
 			parent := -1
 			for len(stack) > 0 && outline.Headings[stack[len(stack)-1]].Level >= h.Level {
@@ -70,8 +77,8 @@ func ParseOutline(md string) *types.Outline {
 
 	// Section slicing must share the heading line-number coordinate space, which
 	// is built over the full src (frontmatter included). Passing `md` keeps both
-	// aligned; since section text starts after the heading line, frontmatter
-	// bytes (which precede the first heading) never leak into any section.
+	// aligned; headings inside the frontmatter block were dropped above, so no
+	// phantom section is built and frontmatter bytes never leak into a section.
 	outline.Sections = buildSections(md, outline.Headings)
 
 	// Links + images.
@@ -103,28 +110,39 @@ func ParseOutline(md string) *types.Outline {
 	return outline
 }
 
-// splitFrontmatter strips a leading YAML block delimited by --- lines.
-func splitFrontmatter(md string) (body string, fm map[string]any, has bool) {
+// splitFrontmatter strips a leading YAML block delimited by --- lines. It also
+// returns the byte offset in md at which the body begins (immediately after the
+// closing --- line), so callers can exclude AST nodes that live inside the
+// frontmatter range.
+func splitFrontmatter(md string) (body string, bodyOffset int, fm map[string]any, has bool) {
 	if !strings.HasPrefix(md, "---") {
-		return md, nil, false
+		return md, 0, nil, false
 	}
 	rest := md[3:]
-	if i := strings.IndexByte(rest, '\n'); i < 0 {
-		return md, nil, false
-	} else {
-		rest = rest[i+1:]
+	nl := strings.IndexByte(rest, '\n')
+	if nl < 0 {
+		return md, 0, nil, false
 	}
+	rest = rest[nl+1:]
+	base := 3 + nl + 1 // offset in md where rest begins
 	end := strings.Index(rest, "\n---")
 	if end < 0 {
-		return md, nil, false
+		return md, 0, nil, false
 	}
 	block := rest[:end]
 	var parsed map[string]any
 	if err := yaml.Unmarshal([]byte(block), &parsed); err != nil {
-		return md, nil, false
+		return md, 0, nil, false
 	}
 	after := rest[end+4:]
-	return strings.TrimPrefix(after, "\n"), parsed, true
+	offset := base + end + 4
+	// after begins immediately after the closing ---; skip the newline that
+	// terminates that delimiter line so offset points at the first body byte.
+	if strings.HasPrefix(after, "\n") {
+		after = after[1:]
+		offset++
+	}
+	return after, offset, parsed, true
 }
 
 func buildSections(body string, headings []types.Heading) []types.Section {
