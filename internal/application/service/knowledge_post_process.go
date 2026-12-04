@@ -384,6 +384,14 @@ func (s *KnowledgePostProcessService) Handle(ctx context.Context, task *asynq.Ta
 		enqueuedAutoTag = s.enqueueAutoTagTask(ctx, payload, attempt)
 	}
 
+	// Best-effort quality evaluation (no pending-subtask slot). Only for
+	// document KBs with text content and quality enabled.
+	if kb.Type == types.KnowledgeBaseTypeDocument && qualityEnabled(kb) && len(textChunks) > 0 {
+		if !s.enqueueQualityTask(ctx, payload, attempt) {
+			logger.Warnf(ctx, "[KnowledgePostProcess] Quality assess not enqueued for %s", payload.KnowledgeID)
+		}
+	}
+
 	// 4. Spawn Summary and Question Tasks
 	enqueuedSummary := false
 	enqueuedQuestionCount := 0
@@ -561,6 +569,40 @@ func (s *KnowledgePostProcessService) enqueueAutoTagTask(
 		return false
 	}
 	logger.Infof(ctx, "[KnowledgePostProcess] Enqueued automatic tagging for %s", payload.KnowledgeID)
+	return true
+}
+
+// enqueueQualityTask schedules a best-effort quality evaluation. Like auto-tag
+// it owns no pending-subtask slot: a rule failure must never keep parsing in
+// finalizing.
+func (s *KnowledgePostProcessService) enqueueQualityTask(
+	ctx context.Context,
+	payload types.KnowledgePostProcessPayload,
+	attempt int,
+) bool {
+	if s.taskEnqueuer == nil {
+		return false
+	}
+	taskPayload := types.KnowledgeQualityPayload{
+		TenantID:        payload.TenantID,
+		KnowledgeBaseID: payload.KnowledgeBaseID,
+		KnowledgeID:     payload.KnowledgeID,
+		Attempt:         attempt,
+		Reason:          "ingest",
+	}
+	langfuse.InjectTracing(ctx, &taskPayload)
+	payloadBytes, err := json.Marshal(taskPayload)
+	if err != nil {
+		logger.Warnf(ctx, "[KnowledgePostProcess] Failed to marshal quality payload: %v", err)
+		return false
+	}
+	task := asynq.NewTask(types.TypeKnowledgeQuality, payloadBytes,
+		asynq.Queue(types.QueueSummary), asynq.MaxRetry(2), asynq.Timeout(2*time.Minute))
+	if _, err := s.taskEnqueuer.Enqueue(task); err != nil {
+		logger.Warnf(ctx, "[KnowledgePostProcess] Failed to enqueue quality assess for %s: %v", payload.KnowledgeID, err)
+		return false
+	}
+	logger.Infof(ctx, "[KnowledgePostProcess] Enqueued quality assess for %s", payload.KnowledgeID)
 	return true
 }
 

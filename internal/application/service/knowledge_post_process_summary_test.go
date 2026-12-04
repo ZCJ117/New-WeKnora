@@ -195,7 +195,8 @@ func TestKnowledgePostProcessWithoutSummaryCompletionFailure(t *testing.T) {
 				require.Equal(t, types.SpanStatusDone, status)
 				require.Empty(t, code)
 				require.Empty(t, message)
-				require.Equal(t, []string{types.TypeKnowledgeAutoTag}, queue.taskTypes)
+				require.Equal(t,
+					[]string{types.TypeKnowledgeAutoTag, types.TypeKnowledgeQuality}, queue.taskTypes)
 			}
 		})
 	}
