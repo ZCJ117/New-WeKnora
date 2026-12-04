@@ -193,9 +193,11 @@ func (s *KnowledgeQualityService) GetKnowledgeBaseQualityOverview(
 		ByCategory: map[string]int{},
 		GateMode:   "advisory",
 	}
+	// "unknown" rows are checked-but-incomplete: they must not inflate the
+	// denominator (PassRate = Pass/Checked over pass+warn+fail only).
+	overview.Checked = overview.Pass + overview.Warn + overview.Fail
 	issueCount := map[string]int{}
 	for _, r := range reports {
-		overview.Checked++
 		for _, iss := range r.Issues {
 			overview.ByCategory[iss.Category]++
 			issueCount[iss.Code]++
@@ -278,13 +280,35 @@ func (s *KnowledgeQualityService) RecheckKnowledgeBaseQuality(
 		}
 	}
 	if len(reparseIDs) > 0 {
-		n, err := s.enqueueReparse(ctx, kb.TenantID, kbID, reparseIDs)
-		if err != nil {
-			return enqueued, err
+		for _, batch := range chunkStrings(reparseIDs, reparseBatchSize) {
+			n, err := s.enqueueReparse(ctx, kb.TenantID, kbID, batch)
+			if err != nil {
+				return enqueued, err
+			}
+			enqueued += n
 		}
-		enqueued += n
 	}
 	return enqueued, nil
+}
+
+// reparseBatchSize caps how many knowledge ids ride in one reparse task so a
+// large KB does not produce a single giant task.
+const reparseBatchSize = 100
+
+// chunkStrings splits ids into consecutive slices of at most size elements.
+func chunkStrings(ids []string, size int) [][]string {
+	if size <= 0 {
+		return [][]string{ids}
+	}
+	var out [][]string
+	for len(ids) > size {
+		out = append(out, ids[:size])
+		ids = ids[size:]
+	}
+	if len(ids) > 0 {
+		out = append(out, ids)
+	}
+	return out
 }
 
 func (s *KnowledgeQualityService) enqueue(
@@ -321,11 +345,21 @@ func (s *KnowledgeQualityService) enqueueReparse(
 	if err != nil {
 		return 0, err
 	}
-	task := asynq.NewTask(types.TypeKnowledgeListReparse, body, asynq.Queue(types.QueuePostProcess))
+	task := asynq.NewTask(types.TypeKnowledgeListReparse, body, reparseTaskOpts()...)
 	if _, err := s.taskEnqueuer.Enqueue(task); err != nil {
 		return 0, err
 	}
 	return len(ids), nil
+}
+
+// reparseTaskOpts mirrors the canonical reparse producer
+// (internal/handler/knowledge.go:285): maintenance queue, 3 retries, 1h timeout.
+func reparseTaskOpts() []asynq.Option {
+	return []asynq.Option{
+		asynq.Queue(types.QueueMaintenance),
+		asynq.MaxRetry(3),
+		asynq.Timeout(time.Hour),
+	}
 }
 
 // customMetadataString reads a top-level string field from CustomMetadata.
