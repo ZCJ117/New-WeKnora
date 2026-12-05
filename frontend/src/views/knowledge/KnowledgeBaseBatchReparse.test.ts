@@ -90,6 +90,7 @@ async function setup(t: TestContext, initialRows: Row[] = [row('doc')]) {
     '@/stores/editorResources': { useEditorResourcesStore: () => ({ parserEngines: [], async ensureParserEngines() {} }) },
     '@/stores/uploadConfirm': { useUploadConfirmStore: () => ({}) },
     '@/stores/uploadTasks': { useUploadTasksStore: () => ({}) },
+    '@/stores/situationalKnowledge': { useSituationalKnowledgeStore: () => ({ visible: false, session: null, prompt() {} }) },
     '@/hooks/useMarqueeSelect': { useMarqueeSelect: () => ({}) },
     '@/composables/useAssistantPageContext': { useAssistantPageContext() {} },
     '@/utils/kbPermission': { permissionCanEditKB: () => true, permissionCanManageKB: () => true },

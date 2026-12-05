@@ -107,11 +107,11 @@ const close = async () => {
 .situational-chat__row--user { justify-content: flex-end; }
 .situational-chat__bubble {
   max-width: 80%; padding: 8px 12px; border-radius: 8px;
-  background: var(--td-bg-color-component, #f3f3f3); white-space: pre-wrap; line-height: 1.5;
+  background: var(--td-bg-color-component); white-space: pre-wrap; line-height: 1.5;
 }
-.situational-chat__row--user .situational-chat__bubble { background: var(--td-brand-color-light, #e6f0ff); }
-.situational-chat__bubble.is-notice { background: var(--td-success-color-light, #e8f8ee); color: var(--td-success-color, #2ba471); }
-.situational-chat__error { color: var(--td-error-color, #d54941); font-size: 12px; margin-top: 8px; }
+.situational-chat__row--user .situational-chat__bubble { background: var(--td-brand-color-light); }
+.situational-chat__bubble.is-notice { background: var(--td-success-color-light); color: var(--td-success-color); }
+.situational-chat__error { color: var(--td-error-color); font-size: var(--app-text-sm); margin-top: 8px; }
 .situational-chat__input { display: flex; gap: 8px; margin-top: 12px; align-items: flex-end; }
 .situational-chat__input :deep(.t-textarea) { flex: 1; }
 .situational-chat__footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
