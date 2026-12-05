@@ -57,6 +57,7 @@ import QualityOverviewDrawer from './components/QualityOverviewDrawer.vue';
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@/stores/uploadConfirm';
 import { useUploadTasksStore } from '@/stores/uploadTasks';
+import { useSituationalKnowledgeStore } from '@/stores/situationalKnowledge';
 import WikiBrowser from './wiki/WikiBrowser.vue';
 import ImageGallery from './gallery/ImageGallery.vue';
 import { getWikiStats } from '@/api/wiki';
@@ -1597,6 +1598,19 @@ const updateStatus = (analyzeList: KnowledgeCard[], delay = STATUS_POLL_INTERVAL
             card.summary_status = item.summary_status;
             card.description = item.description;
             delete traceAvailableById[item.id];
+            if (
+              parseStatus === 'completed' &&
+              !uploadBaselineIds.has(item.id) &&
+              !situationalPrompted.has(item.id)
+            ) {
+              situationalPrompted.add(item.id);
+              situationalStore.prompt({
+                kbId: targetKbId,
+                knowledgeId: item.id,
+                title: card.title || card.file_name,
+                folderPath: (card as any).folder_path,
+              });
+            }
           }
         });
         // 只有成功子批次能判定缺失，未查询、查询失败或重新提交的文档都要保留。
@@ -1866,6 +1880,21 @@ const uploadConfirmStore = useUploadConfirmStore();
 
 const uploadTasksStore = useUploadTasksStore();
 
+const situationalStore = useSituationalKnowledgeStore();
+// Documents uploaded in this session that we still owe a situational prompt for.
+const uploadBaselineIds = new Set<string>();
+const situationalPrompted = new Set<string>();
+watch(
+  () => situationalStore.visible,
+  (visible, prev) => {
+    // Dialog closed after having a generated entry → refresh.
+    if (prev === true && visible === false && !situationalStore.session) {
+      resetPage();
+      loadKnowledgeFiles(kbId.value);
+    }
+  },
+);
+
 // Hands the batch to the global upload queue, which runs the transfers,
 // reports progress in its floating panel and refreshes this page as files land.
 const enqueueUploads = (
@@ -1946,6 +1975,7 @@ const handleUploadConfirmResult = async (result: UploadConfirmResult) => {
   const tagIds = result.tagIds || [];
 
   if (files.length > 0) {
+    cardList.value.forEach(card => uploadBaselineIds.add(card.id));
     enqueueUploads(files, {
       processConfig,
       tagIds,
