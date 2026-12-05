@@ -4,7 +4,11 @@ import "strings"
 
 // RulesetVersion is bumped whenever rule semantics change so stale reports can
 // be identified for re-evaluation.
-const RulesetVersion = 1
+//
+// v2: imported documents without frontmatter skip the default metadata rules,
+// and a missing required section is a warning (not an error) unless the user
+// pinned the document type.
+const RulesetVersion = 2
 
 // defaultRequiredSections is the built-in Diátaxis section template per type.
 var defaultRequiredSections = map[string][]string{

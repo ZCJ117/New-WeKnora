@@ -119,6 +119,15 @@ func evaluateStructure(outline *types.Outline, in EvalInput) []types.Issue {
 
 	// Required sections — only when the type is concrete (not generic).
 	if in.DocType != "" && in.DocType != types.QualityDocTypeGeneric {
+		// A missing required section is a hard error only when the user pinned
+		// the type (CustomMetadata.type). When the type came from the model or a
+		// heuristic guess, the template is advisory: we may simply have guessed
+		// the wrong Diátaxis category for a freely-structured document, so a
+		// "missing" section is a warning, never a gate.
+		missingSeverity := types.QualitySeverityWarning
+		if in.DocTypeSource == types.QualityDocTypeSourceUser {
+			missingSeverity = types.QualitySeverityError
+		}
 		required := requiredSectionsFor(in.DocType, in.RequiredSections)
 		headingTexts := make([]string, 0, len(outline.Headings))
 		for _, h := range outline.Headings {
@@ -130,7 +139,7 @@ func evaluateStructure(outline *types.Outline, in EvalInput) []types.Issue {
 			idx := sectionFirstMatch(headingTexts, req)
 			if idx < 0 {
 				allPresent = false
-				add(types.Issue{Code: "structure.missing_section", Severity: types.QualitySeverityError,
+				add(types.Issue{Code: "structure.missing_section", Severity: missingSeverity,
 					Category:   types.QualityCategoryStructure,
 					Message:    fmt.Sprintf("缺少必需章节：%s", req),
 					Suggestion: fmt.Sprintf("补充『%s』章节", req)})
@@ -167,6 +176,14 @@ func evaluateMetadata(outline *types.Outline, in EvalInput) []types.Issue {
 	fm := outline.Frontmatter
 	required := in.RequiredMetadata
 	kbOverride := len(required) > 0
+	// Frontmatter is a hand-authored Markdown convention. Imported sources
+	// (docx/pdf/txt/…) never carry a YAML block, so holding them to the default
+	// frontmatter contract would fail every imported document on `type` alone.
+	// When the document has no frontmatter and the KB did not explicitly opt in
+	// via RequiredMetadata, the default metadata rules simply do not apply.
+	if !outline.HasFrontmatter && !kbOverride {
+		return nil
+	}
 	if len(required) == 0 {
 		required = defaultRequiredMetadata
 	}

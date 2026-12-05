@@ -57,10 +57,57 @@ sources: manual
 func TestEvaluateMissingSection(t *testing.T) {
 	md := "# 目标\n内容内容内容内容内容内容内容内容内容内容。\n"
 	outline := ParseOutline(md)
-	r := Evaluate(outline, EvalInput{DocType: types.QualityDocTypeHowTo, FallbackTitle: "t", RulesetVersion: RulesetVersion})
+	// User pinned the type: the Diátaxis template is a contract, so a missing
+	// required section is an error and the document fails.
+	r := Evaluate(outline, EvalInput{
+		DocType: types.QualityDocTypeHowTo, DocTypeSource: types.QualityDocTypeSourceUser,
+		FallbackTitle: "t", RulesetVersion: RulesetVersion,
+	})
 	require.Contains(t, codes(r), "structure.missing_section")
+	iss := findIssue(r, "structure.missing_section")
+	require.NotNil(t, iss)
+	assert.Equal(t, types.QualitySeverityError, iss.Severity)
 	assert.Equal(t, types.QualityStatusFail, r.Status)
-	assert.Contains(t, codes(r), "metadata.missing_required") // 无 frontmatter 的 type 缺失
+	// No frontmatter and no KB override: the default metadata rules do not apply,
+	// so an imported document is not failed on `type` alone.
+	assert.NotContains(t, codes(r), "metadata.missing_required")
+}
+
+// A freely-structured document whose type was only guessed must not be failed
+// for not matching the guessed template; missing sections are advisory.
+func TestEvaluateHeuristicTypeMissingSectionWarns(t *testing.T) {
+	md := "# 概述\n内容内容内容内容内容内容内容内容内容内容。\n"
+	r := Evaluate(ParseOutline(md), EvalInput{
+		DocType: types.QualityDocTypeHowTo, DocTypeSource: types.QualityDocTypeSourceHeuristic,
+		FallbackTitle: "t", RulesetVersion: RulesetVersion,
+	})
+	iss := findIssue(r, "structure.missing_section")
+	require.NotNil(t, iss)
+	assert.Equal(t, types.QualitySeverityWarning, iss.Severity)
+	assert.Equal(t, types.QualityStatusWarn, r.Status, "heuristic-type missing sections must not fail")
+}
+
+// An imported (frontmatter-less) generic document with clean structure passes:
+// the metadata contract is skipped and generic skips required sections.
+func TestEvaluateNoFrontmatterCleanPasses(t *testing.T) {
+	md := "# 场景\n" + repeatRunes("内容", 120) + "。\n"
+	r := Evaluate(ParseOutline(md), EvalInput{
+		DocType: types.QualityDocTypeGeneric, DocTypeSource: types.QualityDocTypeSourceDefault,
+		FallbackTitle: "t", RulesetVersion: RulesetVersion,
+	})
+	assert.Empty(t, codes(r), "clean imported generic doc must have no issues")
+	assert.Equal(t, types.QualityStatusPass, r.Status)
+}
+
+// A KB that explicitly requires metadata still enforces it even without
+// frontmatter — the opt-in overrides the import-skip.
+func TestEvaluateExplicitMetadataStillEnforcedWithoutFrontmatter(t *testing.T) {
+	md := "# 目标\n内容内容内容内容内容内容内容内容内容内容。\n"
+	r := Evaluate(ParseOutline(md), EvalInput{
+		DocType: types.QualityDocTypeGeneric, FallbackTitle: "t", RulesetVersion: RulesetVersion,
+		RequiredMetadata: []string{"type", "title", "owner", "status"},
+	})
+	assert.Contains(t, codes(r), "metadata.missing_required", "KB-required metadata must fire despite no frontmatter")
 }
 
 func TestEvaluateGenericSkipsSections(t *testing.T) {
