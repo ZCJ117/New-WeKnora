@@ -73,6 +73,12 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 		kb.POST("/file", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.CreateKnowledgeFromFile)
 		kb.POST("/url", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.CreateKnowledgeFromURL)
 		kb.POST("/manual", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.CreateManualKnowledge)
+		// 情境判断知识：上传解析后的会话式隐性经验提取。
+		kbRead.GET("/situational-knowledge/:knowledge_id", g.Viewer(), g.KBAccessRead("id"), handler.GetSituationalSession)
+		kb.POST("/situational-knowledge/:knowledge_id/start", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.StartSituationalSession)
+		kb.POST("/situational-knowledge/:knowledge_id/:session_id/answer", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.AnswerSituationalQuestion)
+		kb.POST("/situational-knowledge/:knowledge_id/:session_id/finalize", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.FinalizeSituationalSession)
+		kb.DELETE("/situational-knowledge/:knowledge_id/:session_id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.CancelSituationalSession)
 		kbRead.GET("", g.Viewer(), g.KBAccessRead("id"), handler.ListKnowledge)
 		// 原始文件下载沿用单文件下载的 Contributor + Editor 权限边界。
 		kbRead.POST("/batch-download", g.Contributor(), g.KBAccessWrite("id"), handler.BatchDownloadKnowledge)

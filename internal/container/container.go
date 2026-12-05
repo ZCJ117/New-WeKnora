@@ -174,6 +174,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewUniversalDocRepository))
 	must(container.Provide(repository.NewKnowledgeRepository))
 	must(container.Provide(repository.NewKnowledgeQualityRepository))
+	must(container.Provide(repository.NewSituationalKnowledgeRepository))
 	must(container.Provide(repository.NewKnowledgeSpanRepository))
 	must(container.Provide(repository.NewChunkRepository))
 	must(container.Provide(repository.NewKnowledgeTagRepository))
@@ -318,6 +319,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.KnowledgeQualityService) interfaces.TaskHandler { return s },
 		dig.Name("knowledgeQuality")))
 	must(container.Provide(func(s *service.KnowledgeQualityService) interfaces.KnowledgeQualityService { return s }))
+
+	must(container.Provide(func(
+		repo interfaces.SituationalKnowledgeRepository,
+		knowledgeService interfaces.KnowledgeService,
+		kbService interfaces.KnowledgeBaseService,
+		chunkRepo interfaces.ChunkRepository,
+		modelService interfaces.ModelService,
+	) interfaces.SituationalKnowledgeService {
+		return service.NewSituationalKnowledgeService(repo, knowledgeService, kbService, chunkRepo, modelService, knowledgeService)
+	}))
 
 	must(container.Provide(service.NewMessageService))
 	must(container.Provide(service.NewMessageSuggestionService))
