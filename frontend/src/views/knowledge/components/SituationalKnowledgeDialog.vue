@@ -53,7 +53,7 @@ const close = async () => {
   <t-dialog
     v-model:visible="visible"
     :header="t('knowledgeBase.situational.dialogTitle')"
-    width="560px"
+    width="760px"
     :close-on-overlay-click="false"
     :footer="false"
     @close="close"
@@ -76,7 +76,7 @@ const close = async () => {
       <t-textarea
         v-model="input"
         :placeholder="t('knowledgeBase.situational.inputPlaceholder')"
-        :autosize="{ minRows: 2, maxRows: 5 }"
+        :autosize="{ minRows: 3, maxRows: 8 }"
         :disabled="!isActive || store.loading"
         @keydown.enter.exact.prevent="send"
       />
@@ -106,7 +106,7 @@ const close = async () => {
 </template>
 
 <style scoped>
-.situational-chat { max-height: 360px; overflow-y: auto; padding: 4px; }
+.situational-chat { max-height: 520px; min-height: 240px; overflow-y: auto; padding: 4px; }
 .situational-chat__row { display: flex; margin: 8px 0; }
 .situational-chat__row--user { justify-content: flex-end; }
 .situational-chat__bubble {

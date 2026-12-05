@@ -11,6 +11,7 @@ const store = useSituationalKnowledgeStore()
     :visible="store.visible && store.step === 'prompt'"
     :header="t('knowledgeBase.situational.promptTitle')"
     width="420px"
+    :footer="false"
     :close-on-overlay-click="false"
     @close="store.chooseNo"
   >
