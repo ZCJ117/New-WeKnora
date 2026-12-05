@@ -84,7 +84,13 @@ async function drawerFixture(
   const props = vue.reactive({ visible: false, kbId: 'kb', canManage: true, ...initial })
   const compiled = f.evaluate(script, {
     vue,
-    'vue-i18n': { useI18n: () => ({ t: (key: string, params?: any) => params ? `${key}:${JSON.stringify(params)}` : key }) },
+    'vue-i18n': {
+      useI18n: () => ({
+        t: (key: string, params?: any) => params ? `${key}:${JSON.stringify(params)}` : key,
+        // Only the real issue codes resolve; unknown codes fall through.
+        te: (key: string) => key === 'knowledgeBase.quality.issueCode.structure.missing_section',
+      }),
+    },
     'tdesign-vue-next': {
       MessagePlugin: Object.fromEntries(['success', 'error', 'warning', 'info'].map(kind => [
         kind, (message: unknown) => messages.push({ kind, message }),
@@ -149,6 +155,15 @@ test('状态分布按计数过滤并带本地化标签', async t => {
   const dist = plain(f.vm.distribution)
   assert.deepEqual(dist.map((s: any) => s.status), ['warn', 'fail', 'unchecked'])
   assert.ok(dist[0].label.startsWith('knowledgeBase.quality.status.'))
+})
+
+test('高频问题名称本地化为中文（而非原始 code）', async t => {
+  const f = await drawerFixture(t, { visible: true })
+  await f.resolveOverview(overview({ top_issues: [{ name: 'structure.missing_section', count: 4 }] }))
+  const label = f.vm.issueLabel('structure.missing_section')
+  assert.equal(label, 'knowledgeBase.quality.issueCode.structure.missing_section')
+  // Unknown code falls back to the raw code.
+  assert.equal(f.vm.issueLabel('custom.unknown_code'), 'custom.unknown_code')
 })
 
 test('门禁模式切换发送完整 quality_config（保留其他字段）', async t => {

@@ -48,7 +48,7 @@
       <div class="ov-section">
         <div class="ov-title">{{ t('knowledgeBase.quality.topIssues') }}</div>
         <div v-for="issue in overview.top_issues" :key="issue.name" class="ov-row">
-          <span class="ov-row-name">{{ issue.name }}</span>
+          <span class="ov-row-name">{{ issueLabel(issue.name) }}</span>
           <span class="ov-bar">
             <span class="ov-bar-fill" :style="{ width: issueWidth(issue.count) }" />
           </span>
@@ -112,7 +112,7 @@ const props = withDefaults(defineProps<{
 });
 
 const emit = defineEmits<{ (e: 'update:visible', v: boolean): void }>();
-const { t } = useI18n();
+const { t, te } = useI18n();
 
 const loading = ref(false);
 const error = ref('');
@@ -164,6 +164,13 @@ const maxIssueCount = computed(() =>
 
 function issueWidth(count: number): string {
   return `${Math.max(4, Math.round((count / maxIssueCount.value) * 100))}%`;
+}
+
+// Top-issue rows carry the raw issue code (e.g. structure.missing_section).
+// Render a localized label when one exists; fall back to the code otherwise.
+function issueLabel(code: string): string {
+  const key = `knowledgeBase.quality.issueCode.${code}`;
+  return te(key) ? t(key) : code;
 }
 
 async function load() {
