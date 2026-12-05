@@ -91,6 +91,19 @@ export default {
       note: 'Note',
       save: 'Save',
     },
+    situational: {
+      promptTitle: 'Add a situational-knowledge file?',
+      yes: 'Yes',
+      no: 'No',
+      dialogTitle: 'Situational knowledge extraction',
+      inputPlaceholder: 'Type your answer…',
+      send: 'Send',
+      cancel: 'Cancel',
+      confirm: 'Confirm',
+      endAndGenerate: 'Finish & generate',
+      success: 'Situational knowledge created and added to the knowledge base',
+      error: 'Operation failed, please retry',
+    },
     quality: {
       status: {
         pass: 'Pass',

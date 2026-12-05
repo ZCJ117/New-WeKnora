@@ -1404,6 +1404,19 @@ export default {
       note: '메모',
       save: '저장',
     },
+    situational: {
+      promptTitle: '상황 판단 지식 파일을 추가할까요?',
+      yes: '예',
+      no: '아니요',
+      dialogTitle: '상황 판단 지식 추출',
+      inputPlaceholder: '답변을 입력하세요…',
+      send: '보내기',
+      cancel: '취소',
+      confirm: '확인',
+      endAndGenerate: '종료 및 생성',
+      success: '상황 판단 지식이 생성되어 지식 베이스에 추가되었습니다',
+      error: '작업 실패, 다시 시도하세요',
+    },
     quality: {
       status: {
         pass: '통과',

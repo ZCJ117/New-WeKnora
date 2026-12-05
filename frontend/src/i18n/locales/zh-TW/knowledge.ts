@@ -1404,6 +1404,19 @@ export default {
       note: '備註',
       save: '儲存',
     },
+    situational: {
+      promptTitle: '是否加入情境判斷知識檔案？',
+      yes: '是',
+      no: '否',
+      dialogTitle: '情境判斷知識提取',
+      inputPlaceholder: '請輸入你的回答…',
+      send: '傳送',
+      cancel: '取消',
+      confirm: '確定',
+      endAndGenerate: '結束並生成',
+      success: '情境判斷知識已生成並加入知識庫',
+      error: '操作失敗，請重試',
+    },
     quality: {
       status: {
         pass: '通過',

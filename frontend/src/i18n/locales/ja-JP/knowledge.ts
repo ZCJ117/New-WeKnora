@@ -91,6 +91,19 @@ export default {
       note: 'メモ',
       save: '保存',
     },
+    situational: {
+      promptTitle: '状況判断知識ファイルを追加しますか？',
+      yes: 'はい',
+      no: 'いいえ',
+      dialogTitle: '状況判断知識の抽出',
+      inputPlaceholder: '回答を入力してください…',
+      send: '送信',
+      cancel: 'キャンセル',
+      confirm: '確定',
+      endAndGenerate: '終了して生成',
+      success: '状況判断知識を生成し、ナレッジベースに追加しました',
+      error: '操作に失敗しました。再試行してください',
+    },
     quality: {
       status: {
         pass: '合格',

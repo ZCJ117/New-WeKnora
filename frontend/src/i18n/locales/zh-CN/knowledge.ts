@@ -1404,6 +1404,19 @@ export default {
       note: '备注',
       save: '保存',
     },
+    situational: {
+      promptTitle: '是否加入情境判断知识文件？',
+      yes: '是',
+      no: '否',
+      dialogTitle: '情境判断知识提取',
+      inputPlaceholder: '请输入你的回答…',
+      send: '发送',
+      cancel: '取消',
+      confirm: '确定',
+      endAndGenerate: '结束并生成',
+      success: '情境判断知识已生成并加入知识库',
+      error: '操作失败，请重试',
+    },
     quality: {
       status: {
         pass: '通过',
