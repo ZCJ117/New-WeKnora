@@ -30,18 +30,19 @@ import (
 
 // KnowledgeHandler processes HTTP requests related to knowledge resources
 type KnowledgeHandler struct {
-	cfg               *config.Config
-	kgService         interfaces.KnowledgeService
-	kbService         interfaces.KnowledgeBaseService
-	kbShareService    interfaces.KBShareService
-	agentShareService interfaces.AgentShareService
-	chunkService      interfaces.ChunkService
-	systemSettingSvc  interfaces.SystemSettingService
-	userSvc           interfaces.UserService
-	asynqClient       interfaces.TaskEnqueuer
-	spanRepo          repository.KnowledgeSpanRepository
-	backlog           backlogProbe
-	qualityService    interfaces.KnowledgeQualityService
+	cfg                *config.Config
+	kgService          interfaces.KnowledgeService
+	kbService          interfaces.KnowledgeBaseService
+	kbShareService     interfaces.KBShareService
+	agentShareService  interfaces.AgentShareService
+	chunkService       interfaces.ChunkService
+	systemSettingSvc   interfaces.SystemSettingService
+	userSvc            interfaces.UserService
+	asynqClient        interfaces.TaskEnqueuer
+	spanRepo           repository.KnowledgeSpanRepository
+	backlog            backlogProbe
+	qualityService     interfaces.KnowledgeQualityService
+	situationalService interfaces.SituationalKnowledgeService
 }
 
 // backlogProbe tells a backlogged document (work still queued) from a stuck
@@ -99,24 +100,26 @@ func NewKnowledgeHandler(
 	spanRepo repository.KnowledgeSpanRepository,
 	housekeeping *service.HousekeepingService,
 	qualityService interfaces.KnowledgeQualityService,
+	situationalService interfaces.SituationalKnowledgeService,
 ) *KnowledgeHandler {
 	var backlog backlogProbe
 	if housekeeping != nil {
 		backlog = housekeeping
 	}
 	return &KnowledgeHandler{
-		backlog:           backlog,
-		cfg:               cfg,
-		kgService:         kgService,
-		kbService:         kbService,
-		kbShareService:    kbShareService,
-		agentShareService: agentShareService,
-		chunkService:      chunkService,
-		systemSettingSvc:  systemSettingSvc,
-		userSvc:           userSvc,
-		asynqClient:       asynqClient,
-		spanRepo:          spanRepo,
-		qualityService:    qualityService,
+		backlog:            backlog,
+		cfg:                cfg,
+		kgService:          kgService,
+		kbService:          kbService,
+		kbShareService:     kbShareService,
+		agentShareService:  agentShareService,
+		chunkService:       chunkService,
+		systemSettingSvc:   systemSettingSvc,
+		userSvc:            userSvc,
+		asynqClient:        asynqClient,
+		spanRepo:           spanRepo,
+		qualityService:     qualityService,
+		situationalService: situationalService,
 	}
 }
 
