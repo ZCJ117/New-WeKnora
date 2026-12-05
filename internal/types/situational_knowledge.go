@@ -26,6 +26,12 @@ const (
 // SKSDefaultMaxTurns is the hard cap on AI questions per session.
 const SKSDefaultMaxTurns = 5
 
+// SKSChannelSituational is the Knowledge.channel value stamped on the entries
+// this feature generates. It lets the frontend (and list filters) tell an
+// AI-generated situational doc apart from a user upload, so the upload trigger
+// does not fire recursively on its own output.
+const SKSChannelSituational = "situational"
+
 // SKSMaxAnswerLength bounds a single user answer, in runes. Answers are
 // persisted verbatim and replayed to the model each turn, so an unbounded
 // answer is both a storage and a token-cost vector.

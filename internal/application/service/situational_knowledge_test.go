@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -13,8 +15,10 @@ import (
 // --- fakes -------------------------------------------------------------
 
 type fakeChat struct {
-	replies []string
-	i       int
+	replies  []string
+	i        int
+	err      error // when set, every Chat call fails
+	errAfter int   // when > 0, Chat fails once i has reached this many successes
 }
 
 func (f *fakeChat) next() string {
@@ -26,6 +30,12 @@ func (f *fakeChat) next() string {
 	return r
 }
 func (f *fakeChat) Chat(_ context.Context, _ []chat.Message, _ *chat.ChatOptions) (*types.ChatResponse, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.errAfter > 0 && f.i >= f.errAfter {
+		return nil, errors.New("模型调用失败")
+	}
 	return &types.ChatResponse{Content: f.next()}, nil
 }
 func (f *fakeChat) ChatStream(context.Context, []chat.Message, *chat.ChatOptions) (<-chan types.StreamResponse, error) {
@@ -90,6 +100,31 @@ func (r *memSKSRepo) Update(_ context.Context, s *types.SituationalKnowledgeSess
 	return nil
 }
 func (r *memSKSRepo) SoftDelete(context.Context, uint64, string) error { return nil }
+
+// ClaimForExtraction mirrors the SQL CAS: it wins only when the row is
+// finalizable (active/completed, nothing generated) or its extracting claim is
+// stale, and always transitions to extracting on success.
+func (r *memSKSRepo) ClaimForExtraction(
+	_ context.Context, _ uint64, id string, staleAfter time.Duration,
+) (bool, error) {
+	s := r.rows[id]
+	if s == nil || s.GeneratedKnowledgeID != "" {
+		return false, nil
+	}
+	switch s.Status {
+	case types.SKSStatusActive, types.SKSStatusCompleted:
+		s.Status = types.SKSStatusExtracting
+		return true, nil
+	case types.SKSStatusExtracting:
+		if time.Since(s.UpdatedAt) > staleAfter {
+			s.Status = types.SKSStatusExtracting
+			return true, nil
+		}
+		return false, nil
+	default:
+		return false, nil
+	}
+}
 
 // --- helpers -----------------------------------------------------------
 
@@ -180,6 +215,56 @@ func TestSKSAnswerHardCapAtMaxTurns(t *testing.T) {
 	}
 	require.Equal(t, types.SKSStatusCompleted, dto.Status)
 	require.Equal(t, 5, dto.TurnCount)
+}
+
+func TestSKSAnswerPersistsBeforeNextQuestionFails(t *testing.T) {
+	// The first Chat (askFirstQuestion) succeeds; the second (askNext) fails.
+	repo := newMemSKSRepo()
+	creator := &fakeManualCreator{}
+	model := &fakeChat{replies: []string{"第一个问题？"}, errAfter: 1}
+	svc := NewSituationalKnowledgeService(
+		repo,
+		fakeKnowledgeGetter{k: &types.Knowledge{ID: "k1", KnowledgeBaseID: "kb1", Title: "部署手册.md", FileName: "部署手册.md", FolderPath: "ops", ParseStatus: types.ParseStatusCompleted}},
+		fakeKBGetter{kb: &types.KnowledgeBase{ID: "kb1", TenantID: 1, SummaryModelID: "m1"}},
+		fakeChunkLister{chunks: textChunks("正文")},
+		fakeModelResolver{m: model},
+		creator,
+	)
+	ctx := types.WithExecutionTenant(context.Background(), 1)
+	started, err := svc.Start(ctx, "kb1", "k1")
+	require.NoError(t, err)
+
+	// The next-question call fails, so Answer returns an error...
+	_, err = svc.Answer(ctx, "kb1", "k1", started.SessionID, "因为历史原因")
+	require.Error(t, err)
+
+	// ...but the answer is already persisted and the session is still active.
+	row := repo.rows[started.SessionID]
+	require.NotNil(t, row)
+	require.Equal(t, types.SKSStatusActive, row.Status)
+	msgs, gerr := row.GetMessages()
+	require.NoError(t, gerr)
+	require.Equal(t, types.SKSKindAnswer, msgs[len(msgs)-1].Kind)
+	require.Equal(t, "因为历史原因", msgs[len(msgs)-1].Content)
+
+	// A retry overwrites the trailing answer instead of duplicating it.
+	answerCount := 0
+	for _, m := range msgs {
+		if m.Kind == types.SKSKindAnswer {
+			answerCount++
+		}
+	}
+	require.Equal(t, 1, answerCount)
+	_, _ = svc.Answer(ctx, "kb1", "k1", started.SessionID, "因为历史原因（补充）")
+	msgs2, _ := repo.rows[started.SessionID].GetMessages()
+	answerCount = 0
+	for _, m := range msgs2 {
+		if m.Kind == types.SKSKindAnswer {
+			answerCount++
+			require.Equal(t, "因为历史原因（补充）", m.Content)
+		}
+	}
+	require.Equal(t, 1, answerCount, "retry must not duplicate the answer message")
 }
 
 func TestSKSAnswerRejectsOverlongText(t *testing.T) {

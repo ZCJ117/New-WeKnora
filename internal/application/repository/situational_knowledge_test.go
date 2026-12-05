@@ -95,3 +95,56 @@ func TestSKSRepoUpdate(t *testing.T) {
 	require.Equal(t, types.SKSStatusCompleted, got.Status)
 	require.Equal(t, 3, got.TurnCount)
 }
+
+func TestSKSRepoClaimForExtractionIsExclusive(t *testing.T) {
+	db := setupSKSTestDB(t)
+	repo := NewSituationalKnowledgeRepository(db)
+	ctx := context.Background()
+
+	s := &types.SituationalKnowledgeSession{ID: uuid.New().String(), TenantID: 1, KnowledgeID: "k1", KnowledgeBaseID: "kb1", Status: types.SKSStatusCompleted, MaxTurns: 5, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	require.NoError(t, repo.Create(ctx, s))
+
+	lease := 6 * time.Minute
+	claimed, err := repo.ClaimForExtraction(ctx, 1, s.ID, lease)
+	require.NoError(t, err)
+	require.True(t, claimed, "first claim on a finalizable session must win")
+
+	// A fresh extracting claim blocks a second caller.
+	claimed, err = repo.ClaimForExtraction(ctx, 1, s.ID, lease)
+	require.NoError(t, err)
+	require.False(t, claimed, "second claim while extracting must lose")
+
+	got, err := repo.GetByID(ctx, 1, s.ID)
+	require.NoError(t, err)
+	require.Equal(t, types.SKSStatusExtracting, got.Status)
+}
+
+func TestSKSRepoClaimForExtractionStealsStale(t *testing.T) {
+	db := setupSKSTestDB(t)
+	repo := NewSituationalKnowledgeRepository(db)
+	ctx := context.Background()
+
+	s := &types.SituationalKnowledgeSession{ID: uuid.New().String(), TenantID: 1, KnowledgeID: "k1", KnowledgeBaseID: "kb1", Status: types.SKSStatusExtracting, MaxTurns: 5, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	require.NoError(t, repo.Create(ctx, s))
+	// Backdate updated_at far beyond any lease.
+	require.NoError(t, db.Model(&types.SituationalKnowledgeSession{}).
+		Where("id = ?", s.ID).
+		Update("updated_at", time.Now().Add(-time.Hour)).Error)
+
+	claimed, err := repo.ClaimForExtraction(ctx, 1, s.ID, 6*time.Minute)
+	require.NoError(t, err)
+	require.True(t, claimed, "a stale extracting claim must be recoverable")
+}
+
+func TestSKSRepoClaimForExtractionRefusesGenerated(t *testing.T) {
+	db := setupSKSTestDB(t)
+	repo := NewSituationalKnowledgeRepository(db)
+	ctx := context.Background()
+
+	s := &types.SituationalKnowledgeSession{ID: uuid.New().String(), TenantID: 1, KnowledgeID: "k1", KnowledgeBaseID: "kb1", Status: types.SKSStatusCompleted, MaxTurns: 5, GeneratedKnowledgeID: "gen-1", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	require.NoError(t, repo.Create(ctx, s))
+
+	claimed, err := repo.ClaimForExtraction(ctx, 1, s.ID, 6*time.Minute)
+	require.NoError(t, err)
+	require.False(t, claimed, "a session that already generated must not be re-claimed")
+}

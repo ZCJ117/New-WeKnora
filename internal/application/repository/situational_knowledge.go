@@ -81,3 +81,31 @@ func (r *situationalKnowledgeRepository) SoftDelete(ctx context.Context, tenantI
 		Where("id = ? AND tenant_id = ? AND deleted_at IS NULL", id, tenantID).
 		Update("deleted_at", time.Now()).Error
 }
+
+// ClaimForExtraction atomically transitions a session to extracting. The WHERE
+// clause admits only rows that are still finalizable (active/completed, no
+// generated entry) or whose previous extracting claim has gone stale, so two
+// concurrent callers cannot both win. RowsAffected tells the caller whether it
+// won the claim.
+func (r *situationalKnowledgeRepository) ClaimForExtraction(
+	ctx context.Context, tenantID uint64, id string, staleAfter time.Duration,
+) (bool, error) {
+	now := time.Now()
+	cutoff := now.Add(-staleAfter)
+	res := r.db.WithContext(ctx).Model(&types.SituationalKnowledgeSession{}).
+		Where(
+			"id = ? AND tenant_id = ? AND deleted_at IS NULL AND generated_knowledge_id = '' AND "+
+				"(status IN ? OR (status = ? AND updated_at < ?))",
+			id, tenantID,
+			[]string{types.SKSStatusActive, types.SKSStatusCompleted},
+			types.SKSStatusExtracting, cutoff,
+		).
+		Updates(map[string]interface{}{
+			"status":     types.SKSStatusExtracting,
+			"updated_at": now,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -36,6 +37,10 @@ const (
 	sksMaxContextRunes   = 6000
 	sksQuestionMaxTokens = 512
 	sksFormatMaxTokens   = 2048
+	// sksExtractClaimLease bounds how long an extracting claim is honored before
+	// another Finalize may steal it. The LLM adapter caps a single chat call at
+	// 300s, so a live finalize never loses its claim; a crashed one is recovered.
+	sksExtractClaimLease = 6 * time.Minute
 )
 
 // SituationalKnowledgeService drives the conversational tacit-knowledge flow.
@@ -145,7 +150,24 @@ func (s *SituationalKnowledgeService) Answer(
 	if err != nil {
 		return nil, err
 	}
-	msgs = append(msgs, types.SessionMessage{Role: "user", Content: answer, Kind: types.SKSKindAnswer, Turn: session.TurnCount})
+	// Persist the answer before any downstream work (doc-context load, model
+	// resolution, next-question call). If one of those fails, the answer is not
+	// lost and the session stays active. When the previous attempt already
+	// persisted an answer but died before producing the next turn, overwrite
+	// that trailing answer instead of appending a duplicate.
+	if n := len(msgs); n > 0 && msgs[n-1].Kind == types.SKSKindAnswer {
+		msgs[n-1].Content = answer
+	} else {
+		msgs = append(msgs, types.SessionMessage{
+			Role: "user", Content: answer, Kind: types.SKSKindAnswer, Turn: session.TurnCount,
+		})
+	}
+	if err := session.SetMessages(msgs); err != nil {
+		return nil, err
+	}
+	if err := s.repo.Update(ctx, session); err != nil {
+		return nil, err
+	}
 
 	tenantID, _ := types.TenantIDFromContext(ctx)
 	docCtx, err := s.buildDocContext(ctx, tenantID, knowledgeID)
@@ -211,16 +233,46 @@ func (s *SituationalKnowledgeService) Finalize(
 	if session.Status != types.SKSStatusActive && session.Status != types.SKSStatusCompleted {
 		return nil, errors.NewConflictError("会话状态不可生成")
 	}
+	prevStatus := session.Status
 
-	// Claim the row to avoid concurrent double creation.
-	session.Status = types.SKSStatusExtracting
-	if err := s.repo.Update(ctx, session); err != nil {
+	// Atomically claim the session so only one caller can create the entry.
+	// ClaimForExtraction also steals a stale extracting claim (a previous run
+	// that crashed after claiming), so a crashed finalize never blocks retries.
+	claimed, err := s.repo.ClaimForExtraction(ctx, session.TenantID, session.ID, sksExtractClaimLease)
+	if err != nil {
 		return nil, err
+	}
+	if !claimed {
+		// Lost the race (or already generated). Re-read to report the true state.
+		current, gerr := s.repo.GetByID(ctx, session.TenantID, session.ID)
+		if gerr == nil && current != nil {
+			if current.GeneratedKnowledgeID != "" {
+				title := ""
+				if k, kerr := s.knowledge.GetKnowledgeByID(ctx, knowledgeID); kerr == nil && k != nil {
+					title = situationalTitle(k.FileName)
+				}
+				return &types.SituationalFinalizeResult{KnowledgeID: current.GeneratedKnowledgeID, Title: title}, nil
+			}
+			if current.Status == types.SKSStatusExtracting {
+				return nil, errors.NewConflictError("会话正在生成中，请稍候")
+			}
+		}
+		return nil, errors.NewConflictError("会话状态不可生成")
+	}
+	session.Status = types.SKSStatusExtracting
+
+	// fail restores the pre-claim status so a transient error does not strand
+	// the session in extracting; the caller can retry.
+	fail := func(cause error) (*types.SituationalFinalizeResult, error) {
+		session.Status = prevStatus
+		session.ErrorMessage = cause.Error()
+		_ = s.repo.Update(ctx, session)
+		return nil, cause
 	}
 
 	knowledge, err := s.knowledge.GetKnowledgeByID(ctx, knowledgeID)
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 	msgs, _ := session.GetMessages()
 
@@ -237,18 +289,37 @@ func (s *SituationalKnowledgeService) Finalize(
 		Status:     types.ManualKnowledgeStatusPublish,
 		FolderPath: knowledge.FolderPath,
 	}
-	created, err := s.manualMaker.CreateKnowledgeFromManual(ctx, kbID, payload, "situational")
+	created, err := s.manualMaker.CreateKnowledgeFromManual(ctx, kbID, payload, types.SKSChannelSituational)
 	if err != nil {
-		session.Status = types.SKSStatusCompleted
-		session.ErrorMessage = err.Error()
-		_ = s.repo.Update(ctx, session)
-		return nil, err
+		return fail(err)
 	}
 
 	session.Status = types.SKSStatusCompleted
 	session.GeneratedKnowledgeID = created.ID
-	_ = s.repo.Update(ctx, session)
+	// Persist the final state with a bounded retry. A single transient write
+	// failure here would otherwise leave the session claiming a generated entry
+	// that the row does not record; retry a few times, then log rather than
+	// discard so the failure is observable. The entry already exists, so we
+	// still return success to the user.
+	if uerr := s.persistFinalState(ctx, session); uerr != nil {
+		logger.ErrorWithFields(ctx, uerr, map[string]interface{}{
+			"session_id": session.ID, "generated_knowledge_id": created.ID,
+		})
+	}
 	return &types.SituationalFinalizeResult{KnowledgeID: created.ID, Title: title}, nil
+}
+
+// persistFinalState writes the completed session with a small bounded retry.
+func (s *SituationalKnowledgeService) persistFinalState(
+	ctx context.Context, session *types.SituationalKnowledgeSession,
+) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err = s.repo.Update(ctx, session); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // Cancel soft-deletes the session without generating anything.
@@ -259,6 +330,9 @@ func (s *SituationalKnowledgeService) Cancel(ctx context.Context, kbID, knowledg
 	}
 	if session.GeneratedKnowledgeID != "" {
 		return errors.NewConflictError("已生成文件，无法取消")
+	}
+	if session.Status == types.SKSStatusExtracting {
+		return errors.NewConflictError("会话正在生成中，无法取消")
 	}
 	session.Status = types.SKSStatusCancelled
 	if err := s.repo.Update(ctx, session); err != nil {

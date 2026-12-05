@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"mime/multipart"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/hibiken/asynq"
@@ -430,6 +431,11 @@ type SituationalKnowledgeRepository interface {
 	GetLatestByKnowledgeID(ctx context.Context, tenantID uint64, knowledgeID string) (*types.SituationalKnowledgeSession, error)
 	Update(ctx context.Context, s *types.SituationalKnowledgeSession) error
 	SoftDelete(ctx context.Context, tenantID uint64, id string) error
+	// ClaimForExtraction atomically moves a session into the extracting state so
+	// that only one caller can generate the knowledge entry. It succeeds when the
+	// session is active/completed with no generated entry, or when a previous
+	// extracting claim is older than staleAfter (a crashed/abandoned attempt).
+	ClaimForExtraction(ctx context.Context, tenantID uint64, id string, staleAfter time.Duration) (bool, error)
 }
 
 // SituationalKnowledgeService drives the conversational tacit-knowledge flow.
