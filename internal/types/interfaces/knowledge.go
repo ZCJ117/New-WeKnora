@@ -422,3 +422,21 @@ type KnowledgeQualityService interface {
 	ListQualityReports(ctx context.Context, kbID string, filter types.QualityReportFilter) ([]*types.KnowledgeQualityReport, error)
 	RecheckKnowledgeBaseQuality(ctx context.Context, kbID string, ids []string) (int, error)
 }
+
+// SituationalKnowledgeRepository persists situational-knowledge sessions.
+type SituationalKnowledgeRepository interface {
+	Create(ctx context.Context, s *types.SituationalKnowledgeSession) error
+	GetByID(ctx context.Context, tenantID uint64, id string) (*types.SituationalKnowledgeSession, error)
+	GetLatestByKnowledgeID(ctx context.Context, tenantID uint64, knowledgeID string) (*types.SituationalKnowledgeSession, error)
+	Update(ctx context.Context, s *types.SituationalKnowledgeSession) error
+	SoftDelete(ctx context.Context, tenantID uint64, id string) error
+}
+
+// SituationalKnowledgeService drives the conversational tacit-knowledge flow.
+type SituationalKnowledgeService interface {
+	Start(ctx context.Context, kbID, knowledgeID string) (*types.SituationalSessionDTO, error)
+	Answer(ctx context.Context, kbID, knowledgeID, sessionID, answer string) (*types.SituationalSessionDTO, error)
+	Finalize(ctx context.Context, kbID, knowledgeID, sessionID string) (*types.SituationalFinalizeResult, error)
+	Cancel(ctx context.Context, kbID, knowledgeID, sessionID string) error
+	Get(ctx context.Context, kbID, knowledgeID, sessionID string) (*types.SituationalSessionDTO, error)
+}
