@@ -50,6 +50,8 @@ def main():
     parser = argparse.ArgumentParser(description="Generate the WeKnora RAGAS report")
     parser.add_argument("--current", default="ragas_report.csv")
     parser.add_argument("--baseline", default="ragas_report-baseline.csv")
+    parser.add_argument("--preopt", default="",
+                        help="优化前同一批题、同样全有效的 CSV，用于 apples-to-apples 对比")
     parser.add_argument("--out", default="ragas_report.md")
     args = parser.parse_args()
 
@@ -57,6 +59,9 @@ def main():
     baseline = None
     if os.path.exists(args.baseline):
         baseline = pd.read_csv(args.baseline, encoding="utf-8-sig")
+    preopt = None
+    if args.preopt and os.path.exists(args.preopt):
+        preopt = pd.read_csv(args.preopt, encoding="utf-8-sig")
 
     n_q = len(df)
     total_cells = n_q * len(COLS)
@@ -149,6 +154,40 @@ def main():
             base = base_by_q.get(str(r["user_input"]))
             delta = None if base is None or pd.isna(cur) or pd.isna(base) else cur - base
             add(f"| {i + 1} | {q} | {fmt(base)} | {fmt(cur)} | {fmt(delta)} |")
+        add("")
+    if preopt is not None:
+        add("## 优化前后对比（同题、均全有效，可直接比）")
+        add("")
+        add(f"基线 `{args.baseline}` 只有 {int(baseline['answer_correctness'].notna().sum())}/{len(baseline)} 题"
+            "的 answer_correctness 有效，均分来自偏易的子集，不能直接比。"
+            f"下表用优化前同一批题、同样全有效的 `{args.preopt}` 做 apples-to-apples 对照。")
+        add("")
+        add("| 指标 | 优化前 | 优化后 | Δ |")
+        add("|------|--------|--------|---|")
+        for c in COLS:
+            a = preopt[c].mean()
+            b = df[c].mean()
+            add(f"| {c} {ZH[c]} | {fmt(a)} | {fmt(b)} | {fmt(b - a)} |")
+        add("")
+        pre_len = preopt["response"].fillna("").astype(str).str.len().mean()
+        cur_len = df["response"].fillna("").astype(str).str.len().mean()
+        add(f"平均答案长度：{pre_len:.0f} → {cur_len:.0f} 字（{(cur_len - pre_len) / pre_len * 100:+.0f}%）。")
+        add("")
+        add("### 逐题 answer_correctness（优化前 → 优化后）")
+        add("")
+        add("| 题 | 问题（截断） | 优化前 | 优化后 | Δ | 答案长度 前→后 |")
+        add("|----|-------------|--------|--------|---|----------------|")
+        pre_by_q = {str(r["user_input"]): r for _, r in preopt.iterrows()}
+        for i, r in df.iterrows():
+            q = str(r["user_input"]).replace("\n", " ")
+            q = (q[:60] + "…") if len(q) > 60 else q
+            cur = r.get("answer_correctness")
+            p = pre_by_q.get(str(r["user_input"]))
+            pa = None if p is None else p.get("answer_correctness")
+            delta = None if pa is None or pd.isna(cur) or pd.isna(pa) else cur - pa
+            plen = 0 if p is None else len(str(p.get("response", "")))
+            clen = len(str(r.get("response", "")))
+            add(f"| {i + 1} | {q} | {fmt(pa)} | {fmt(cur)} | {fmt(delta)} | {plen} → {clen} |")
         add("")
     add("## 结论（基线快照）")
     add("")
