@@ -562,6 +562,61 @@ export function createManualKnowledge(
   return post(`/api/v1/knowledge-bases/${kbId}/knowledge/manual`, data);
 }
 
+// 情境判断知识（上传解析后的会话式隐性经验提取）
+export interface SituationalMessage {
+  role: 'assistant' | 'user';
+  content: string;
+  kind: 'question' | 'answer' | 'notice';
+  turn: number;
+}
+
+export interface SituationalSessionDTO {
+  session_id: string;
+  status: 'active' | 'extracting' | 'completed' | 'cancelled' | 'failed';
+  turn_count: number;
+  max_turns: number;
+  can_finalize: boolean;
+  messages: SituationalMessage[];
+}
+
+export interface SituationalFinalizeResult {
+  knowledge_id: string;
+  title: string;
+}
+
+export function startSituationalSession(kbId: string, knowledgeId: string) {
+  return post(`/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/start`, {});
+}
+
+export function answerSituationalQuestion(
+  kbId: string, knowledgeId: string, sessionId: string, answer: string,
+) {
+  return post(
+    `/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/${sessionId}/answer`,
+    { answer },
+  );
+}
+
+export function finalizeSituationalSession(kbId: string, knowledgeId: string, sessionId: string) {
+  return post(
+    `/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/${sessionId}/finalize`,
+    {},
+  );
+}
+
+export function cancelSituationalSession(kbId: string, knowledgeId: string, sessionId: string) {
+  return del(
+    `/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/${sessionId}`,
+  );
+}
+
+export function getSituationalSession(kbId: string, knowledgeId: string, sessionId?: string) {
+  const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+  return get(
+    `/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}${q}`,
+  );
+}
+
 export type KnowledgeListSortField = 'updated_at' | 'created_at' | 'file_name';
 export type KnowledgeListSortOrder = 'asc' | 'desc';
 export type LifecycleStatus = 'historical' | 'active' | 'pending' | 'expired' | 'superseded';
