@@ -182,6 +182,35 @@ func TestSKSAnswerHardCapAtMaxTurns(t *testing.T) {
 	require.Equal(t, 5, dto.TurnCount)
 }
 
+func TestSKSAnswerRejectsOverlongText(t *testing.T) {
+	svc, _ := newTestSKS(t, []string{"q1"}, textChunks("正文"))
+	ctx := types.WithExecutionTenant(context.Background(), 1)
+	started, err := svc.Start(ctx, "kb1", "k1")
+	require.NoError(t, err)
+
+	long := strings.Repeat("啊", types.SKSMaxAnswerLength+1)
+	_, err = svc.Answer(ctx, "kb1", "k1", started.SessionID, long)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "过长")
+}
+
+func TestSKSGetRejectsSessionFromAnotherKB(t *testing.T) {
+	svc, _ := newTestSKS(t, []string{"q1"}, textChunks("正文"))
+	ctx := types.WithExecutionTenant(context.Background(), 1)
+	started, err := svc.Start(ctx, "kb1", "k1")
+	require.NoError(t, err)
+
+	// The session belongs to kb1; asking for it under a different KB must 404.
+	_, err = svc.Get(ctx, "other-kb", "k1", "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "会话不存在")
+
+	// The correct KB still restores it.
+	dto, err := svc.Get(ctx, "kb1", "k1", "")
+	require.NoError(t, err)
+	require.Equal(t, started.SessionID, dto.SessionID)
+}
+
 func TestSKSFinalizeCreatesManualEntryInSameFolder(t *testing.T) {
 	svc, creator := newTestSKS(t, []string{"q1", `{"done":true,"question":""}`, "## 情境背景\n因为历史原因"}, textChunks("正文"))
 	ctx := types.WithExecutionTenant(context.Background(), 1)

@@ -137,6 +137,9 @@ func (s *SituationalKnowledgeService) Answer(
 	if answer == "" {
 		return nil, errors.NewValidationError("回答不能为空")
 	}
+	if len([]rune(answer)) > types.SKSMaxAnswerLength {
+		return nil, errors.NewValidationError("回答过长")
+	}
 
 	msgs, err := session.GetMessages()
 	if err != nil {
@@ -279,7 +282,7 @@ func (s *SituationalKnowledgeService) Get(
 	if err != nil {
 		return nil, err
 	}
-	if session == nil {
+	if session == nil || session.KnowledgeBaseID != kbID {
 		return nil, errors.NewNotFoundError("会话不存在")
 	}
 	return s.toDTO(session)

@@ -8,6 +8,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// situationalAnswerJSONMaxBytes caps the answer request body. The service
+// rejects answers over SKSMaxAnswerLength runes (≤16 KiB UTF-8); the envelope
+// adds a little, so 64 KiB comfortably admits any legal answer while refusing
+// oversized payloads before they are buffered.
+const situationalAnswerJSONMaxBytes = 64 << 10
+
 func (h *KnowledgeHandler) sksUnavailable(c *gin.Context) bool {
 	if h.situationalService == nil {
 		_ = c.Error(apperrors.NewServiceUnavailableError("situational service unavailable"))
@@ -41,6 +47,7 @@ func (h *KnowledgeHandler) AnswerSituationalQuestion(c *gin.Context) {
 	kbID := c.Param("id")
 	kid := c.Param("knowledge_id")
 	sid := c.Param("session_id")
+	limitJSONBody(c, situationalAnswerJSONMaxBytes)
 	var body struct {
 		Answer string `json:"answer"`
 	}

@@ -26,6 +26,11 @@ const (
 // SKSDefaultMaxTurns is the hard cap on AI questions per session.
 const SKSDefaultMaxTurns = 5
 
+// SKSMaxAnswerLength bounds a single user answer, in runes. Answers are
+// persisted verbatim and replayed to the model each turn, so an unbounded
+// answer is both a storage and a token-cost vector.
+const SKSMaxAnswerLength = 4000
+
 // SessionMessage is one turn item in a situational-knowledge conversation.
 type SessionMessage struct {
 	Role    string `json:"role"` // assistant|user
