@@ -27,15 +27,18 @@ watch(messages, async () => {
 const send = async () => {
   const text = input.value.trim()
   if (!text || store.loading) return
-  input.value = ''
-  await store.sendAnswer(text)
+  // Clear the box only once the answer is safely accepted; on failure the text
+  // stays so the user can retry without retyping.
+  const ok = await store.sendAnswer(text)
+  if (ok) input.value = ''
 }
 
 const confirm = async () => {
+  // finalizeNow() advances/closes the store on success; on failure the dialog
+  // stays open so the user can retry.
   const res: any = await store.finalizeNow()
   if (res) {
     MessagePlugin.success(t('knowledgeBase.situational.success'))
-    store.reset()
   } else if (store.error) {
     MessagePlugin.error(t('knowledgeBase.situational.error'))
   }
@@ -77,7 +80,7 @@ const close = async () => {
         :disabled="!isActive || store.loading"
         @keydown.enter.exact.prevent="send"
       />
-      <t-button theme="primary" :loading="store.loading" :disabled="!isActive" @click="send">
+      <t-button theme="primary" :loading="store.loading" :disabled="!isActive || store.loading" @click="send">
         {{ t('knowledgeBase.situational.send') }}
       </t-button>
     </div>
@@ -90,11 +93,12 @@ const close = async () => {
         v-if="isActive && hasAnswer"
         theme="default"
         :loading="store.loading"
+        :disabled="store.loading"
         @click="confirm"
       >
         {{ t('knowledgeBase.situational.endAndGenerate') }}
       </t-button>
-      <t-button theme="primary" :disabled="!canConfirm" :loading="store.loading" @click="confirm">
+      <t-button theme="primary" :disabled="!canConfirm || store.loading" :loading="store.loading" @click="confirm">
         {{ t('knowledgeBase.situational.confirm') }}
       </t-button>
     </div>

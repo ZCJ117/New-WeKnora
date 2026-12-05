@@ -20,6 +20,7 @@ before(async () => {
             export const answerSituationalQuestion = async () => ({ data: { session_id: 's1', status: 'completed', turn_count: 1, max_turns: 5, can_finalize: true, messages: [{ role: 'assistant', content: '情境判断知识提取完成', kind: 'notice', turn: 1 }] } });
             export const finalizeSituationalSession = async () => ({ data: { knowledge_id: 'gen-1', title: 'x情境判断知识' } });
             export const cancelSituationalSession = async () => ({});
+            export const getSituationalSession = async () => ({ data: { session_id: 's1', status: 'active', turn_count: 1, max_turns: 5, can_finalize: false, messages: [{ role: 'assistant', content: 'q1', kind: 'question', turn: 1 }] } });
           `
         }
       },
@@ -66,6 +67,21 @@ test('finalizeNow returns generated knowledge id', async () => {
 test('chooseNo resets', () => {
   const s = useSituationalKnowledgeStore(createPinia())
   s.prompt({ kbId: 'kb1', knowledgeId: 'k1' })
+  s.chooseNo()
+  assert.equal(s.visible, false)
+})
+
+// A batch upload completes several docs at once; only the last prompt must not
+// win. The first opens immediately and the rest wait their turn.
+test('prompt queues while one is already visible', () => {
+  const s = useSituationalKnowledgeStore(createPinia())
+  s.prompt({ kbId: 'kb1', knowledgeId: 'k1' })
+  s.prompt({ kbId: 'kb1', knowledgeId: 'k2' })
+  assert.equal(s.visible, true)
+  assert.equal(s.knowledgeId, 'k1')
+  s.chooseNo()
+  assert.equal(s.visible, true)
+  assert.equal(s.knowledgeId, 'k2')
   s.chooseNo()
   assert.equal(s.visible, false)
 })

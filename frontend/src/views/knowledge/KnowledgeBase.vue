@@ -1493,6 +1493,7 @@ type KnowledgeCard = {
   display_name?: string;
   title?: string;
   type?: string;
+  channel?: string;
   updated_at?: string;
   file_type?: string;
   isMore?: boolean;
@@ -1600,6 +1601,7 @@ const updateStatus = (analyzeList: KnowledgeCard[], delay = STATUS_POLL_INTERVAL
             delete traceAvailableById[item.id];
             if (
               parseStatus === 'completed' &&
+              item.channel !== 'situational' &&
               !uploadBaselineIds.has(item.id) &&
               !situationalPrompted.has(item.id)
             ) {
@@ -1885,13 +1887,12 @@ const situationalStore = useSituationalKnowledgeStore();
 const uploadBaselineIds = new Set<string>();
 const situationalPrompted = new Set<string>();
 watch(
-  () => situationalStore.visible,
-  (visible, prev) => {
-    // Dialog closed after having a generated entry → refresh.
-    if (prev === true && visible === false && !situationalStore.session) {
-      resetPage();
-      loadKnowledgeFiles(kbId.value);
-    }
+  () => situationalStore.generatedTick,
+  () => {
+    // A session was finalized → refresh the list to show the generated doc,
+    // even if a queued prompt immediately re-opened the dialog.
+    resetPage();
+    loadKnowledgeFiles(kbId.value);
   },
 );
 

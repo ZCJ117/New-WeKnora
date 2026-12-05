@@ -584,8 +584,16 @@ export interface SituationalFinalizeResult {
   title: string;
 }
 
+// These endpoints drive synchronous LLM calls server-side (question generation,
+// answer evaluation, and a 2048-token summary on finalize). The default 30s
+// client timeout is too short for a slow model and would abort a request that
+// the server keeps running, so give them a generous ceiling.
+const SITUATIONAL_REQUEST_TIMEOUT_MS = 360000;
+
 export function startSituationalSession(kbId: string, knowledgeId: string) {
-  return post(`/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/start`, {});
+  return post(`/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/start`, {}, {
+    timeout: SITUATIONAL_REQUEST_TIMEOUT_MS,
+  });
 }
 
 export function answerSituationalQuestion(
@@ -594,6 +602,7 @@ export function answerSituationalQuestion(
   return post(
     `/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/${sessionId}/answer`,
     { answer },
+    { timeout: SITUATIONAL_REQUEST_TIMEOUT_MS },
   );
 }
 
@@ -601,6 +610,7 @@ export function finalizeSituationalSession(kbId: string, knowledgeId: string, se
   return post(
     `/api/v1/knowledge-bases/${kbId}/knowledge/situational-knowledge/${knowledgeId}/${sessionId}/finalize`,
     {},
+    { timeout: SITUATIONAL_REQUEST_TIMEOUT_MS },
   );
 }
 
