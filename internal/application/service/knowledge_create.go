@@ -821,6 +821,15 @@ func (s *knowledgeService) CreateKnowledgeFromManual(ctx context.Context,
 	fileName := ensureManualFileName(title)
 	meta := types.NewManualKnowledgeMetadata(cleanContent, status, 1)
 
+	folderPath := ""
+	if payload.FolderPath != "" {
+		safeFolder, ok := secutils.ValidateInput(payload.FolderPath)
+		if !ok {
+			return nil, werrors.NewValidationError("文件夹路径包含非法字符")
+		}
+		folderPath = types.NormalizeKnowledgeFolderPath(safeFolder)
+	}
+
 	knowledge := &types.Knowledge{
 		TenantID:         tenantID,
 		KnowledgeBaseID:  kbID,
@@ -836,6 +845,7 @@ func (s *knowledgeService) CreateKnowledgeFromManual(ctx context.Context,
 		UpdatedAt:        now,
 		EmbeddingModelID: kb.EmbeddingModelID,
 		FileName:         fileName,
+		FolderPath:       folderPath,
 		FileType:         types.KnowledgeTypeManual,
 	}
 	if err := knowledge.SetManualMetadata(meta); err != nil {

@@ -79,3 +79,10 @@ func TestCreateKnowledgeFromFile_FolderUploadRejectsTraversal(t *testing.T) {
 	require.Equal(t, "etc/docs", knowledge.FolderPath)
 	require.Equal(t, "design.md", knowledge.FileName)
 }
+
+func TestNormalizeManualFolderPathForCreate(t *testing.T) {
+	// The service normalizes via types.NormalizeKnowledgeFolderPath; prove the
+	// helper the service will call produces a clean, slash-free-trailing value.
+	require.Equal(t, "ops/runbook", types.NormalizeKnowledgeFolderPath(" /ops/runbook/ "))
+	require.Equal(t, "", types.NormalizeKnowledgeFolderPath("   "))
+}

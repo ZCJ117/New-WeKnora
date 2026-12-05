@@ -401,6 +401,9 @@ type ManualKnowledgePayload struct {
 	Status        string                     `json:"status" enums:"draft,publish" extensions:"x-agent,x-agent-required"`
 	TagIDs        []string                   `json:"tag_ids"`
 	Channel       string                     `json:"channel"`
+	// FolderPath places the entry in the sidebar tree; empty = root. Used by
+	// situational-knowledge generation to mirror the source document's folder.
+	FolderPath    string                     `json:"folder_path,omitempty"`
 	ProcessConfig *KnowledgeProcessOverrides `json:"process_config,omitempty"`
 }
 
