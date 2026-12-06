@@ -4,7 +4,7 @@
 </p>
 
 <p align="center">
-  <a href="https://gitee.com/zuo-changjian/new-we-knora"><img alt="Gitee" src="https://img.shields.io/badge/Gitee-new--we--knora-c71d23?style=flat-square&labelColor=101f38"></a>
+  <a href="https://github.com/ZCJ117/New-WeKnora"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-New--WeKnora-181717?style=flat-square&labelColor=101f38"></a>
   <a href="https://github.com/Tencent/WeKnora"><img alt="Upstream" src="https://img.shields.io/badge/upstream-Tencent%2FWeKnora%20v0.9.1-b8863b?style=flat-square&labelColor=101f38"></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-b8863b?style=flat-square&labelColor=101f38"></a>
   <img alt="Commits" src="https://img.shields.io/badge/fork%20commits-131-b8863b?style=flat-square&labelColor=101f38">
@@ -24,7 +24,7 @@
 
 ## 项目介绍
 
-本仓库是腾讯开源项目 [WeKnora](https://github.com/Tencent/WeKnora)（v0.9.1）的**二次开发版本**，Gitee 地址：[zuo-changjian/new-we-knora](https://gitee.com/zuo-changjian/new-we-knora)。
+本仓库是腾讯开源项目 [WeKnora](https://github.com/Tencent/WeKnora)（v0.9.1）的**二次开发版本**，GitHub 地址：[ZCJ117/New-WeKnora](https://github.com/ZCJ117/New-WeKnora)。
 
 WeKnora 本身是一个基于 LLM 的企业级知识管理框架：文档解析 → 分块 → 向量化 → 混合检索 → RAG 问答 / Agent 推理 / 自动 Wiki，具备多工作空间 RBAC、多模型供应商、多向量库、IM 渠道与 MCP 等完整能力。这些**原有能力保持不变**，使用方式与官方文档一致（见文末「快速开始」）。
 
@@ -275,7 +275,7 @@ docs/superpowers/plans/            # 实现计划
 ## 与原项目的关系
 
 - **上游**：[Tencent/WeKnora](https://github.com/Tencent/WeKnora) v0.9.1，本仓库在其上二次开发，原有功能、API 与部署方式保持兼容。
-- **本仓库**：[gitee.com/zuo-changjian/new-we-knora](https://gitee.com/zuo-changjian/new-we-knora)。
+- **本仓库**：[github.com/ZCJ117/New-WeKnora](https://github.com/ZCJ117/New-WeKnora)。
 - **许可**：沿用上游 [MIT License](./LICENSE)；第三方组件声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
 - **上游文档**：完整产品文档在 [weknora.weixin.qq.com/docs](https://weknora.weixin.qq.com/docs/)，本 README 只覆盖二次开发部分。
 
