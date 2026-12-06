@@ -222,8 +222,8 @@ CHUNK_SEARCH_PARALLEL
 与原项目一致，依赖 Docker / Docker Compose / Git：
 
 ```bash
-git clone https://gitee.com/zuo-changjian/new-we-knora.git
-cd new-we-knora
+git clone https://github.com/ZCJ117/New-WeKnora.git
+cd New-WeKnora
 cp .env.example .env    # 按注释填写模型与存储配置
 docker compose pull
 docker compose up -d
